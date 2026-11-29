@@ -8,6 +8,24 @@ trap 'echo "FAIL: line $LINENO: $BASH_COMMAND" >&2' ERR
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "--- $*"; }
+# run a test script quietly: full output to $OUT/<name>.log, the last lines on success, the
+# failures and their tracebacks (or the whole log) when it fails
+run_tests() {
+  local name=$1 lines=$2 log
+  shift 2
+  log="$OUT/$name.log"
+  if "$@" > "$log" 2>&1; then
+    tail -n "$lines" "$log"
+    return
+  fi
+  echo "$name failed, full output in $log:" >&2
+  if grep -qE '^(FAIL|ERROR): ' "$log"; then
+    grep -vF '[webui]' "$log" | sed -n '/^=\{20,\}$/,$p' >&2
+  else
+    cat "$log" >&2
+  fi
+  exit 1
+}
 OUT=${SMOKE_OUT:-/tmp/smoke-out}
 mkdir -p "$OUT"
 VARIANT=$(jq -r .variant /etc/multica-agent-runtime/versions.json)
@@ -104,13 +122,13 @@ out=$(env MULTICA_CLAUDE_PATH=/usr/local/lib/multica-agent-runtime/sandbox-bin/c
 [ -z "$(env -u MULTICA_CLAUDE_PATH COLD_RESUME=off bash -c "$claude_lib; setup_cold_resume; echo \${MULTICA_CLAUDE_PATH:-}")" ] \
   || fail "COLD_RESUME=off still wraps claude"
 /usr/local/lib/multica-agent-runtime/guard-bin/claude --version | grep -q 'Claude Code' || fail "guard shim --version"
-/tests/cold-resume.sh 2>&1 | tail -n 1
+run_tests cold-resume-tests 1 /tests/cold-resume.sh
 
 step "doctor"
 runtime-doctor
 
 step "webui (management UI)"
-python3 /tests/webui.py 2>&1 | tail -n 4
+run_tests webui-tests 4 python3 /tests/webui.py
 WEBUI_ROOT=$OUT/webui-root
 mkdir -p "$WEBUI_ROOT/demo-123456789abc/home-1-0123456789ab/workdir" \
   "$WEBUI_ROOT/old-777777777777/home-2-aaaaaaaaaaaa/workdir"
