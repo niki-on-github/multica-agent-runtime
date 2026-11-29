@@ -260,7 +260,7 @@
         const reg = a.registered === null || a.registered === undefined ? '' : a.registered ? 'registered with the daemon' : 'not registered with the daemon';
         const usage = a.running > 0 ? `${a.cpu.toFixed(1)}% CPU · ${humanBytes(a.rss)}` : '';
         const loginText = login.logged_in
-          ? `${login.method || 'logged in'}${login.subscription ? ` · ${login.subscription}` : ''}`
+          ? `${login.method || 'logged in'}${login.subscription ? ` · ${login.subscription}` : ''}${login.opencode_go && login.method !== 'OpenCode Go' ? ' · OpenCode Go' : ''}`
           : login.hint || 'not logged in';
         return `
           <div class="agent-tile ${state}">
@@ -321,6 +321,41 @@
       })
       .join('');
     state.usage = u;
+    renderGoUsage(u.opencode_go || []);
+  }
+
+  /* --- OpenCode Go usage ------------------------------------------------------------------- */
+
+  function renderGoUsage(keys) {
+    $('goUsageCard').hidden = keys.length === 0;
+    if (!keys.length) return;
+    const now = Date.now() / 1000;
+    $('goUsage').innerHTML = keys
+      .map((k) => {
+        const via = `via ${k.sources.join(', ')}${k.key_hint ? ` · key ${k.key_hint}` : ''}`;
+        const note = k.error
+          ? `<span class="go-error">${escapeHtml(k.stale ? `${k.error} · showing data from ${duration(now - k.windows_checked_at)} ago` : k.error)}</span>`
+          : `<span class="faint">checked ${escapeHtml(duration(Math.max(0, now - k.checked_at)))} ago</span>`;
+        const bars = k.windows
+          .map((w) => {
+            const level = w.status === 'rate-limited' || w.percent >= 100 ? 'full' : w.percent >= 80 ? 'high' : '';
+            const reset = w.resets_at ? `resets in ${duration(Math.max(0, w.resets_at - now))}` : '';
+            const title = w.resets_at ? new Date(w.resets_at * 1000).toLocaleString() : '';
+            return `
+              <div class="go-window ${level}" title="${escapeHtml(title)}">
+                <div class="go-window-head"><span class="label">${escapeHtml(w.label)}</span><strong>${escapeHtml(String(w.percent))}%</strong></div>
+                <div class="go-meter"><div style="width:${Math.min(100, w.percent)}%"></div></div>
+                <span class="hint">${escapeHtml(w.status === 'rate-limited' ? `limit reached · ${reset}` : reset)}</span>
+              </div>`;
+          })
+          .join('');
+        return `
+          <div class="go-key">
+            <div class="go-key-head"><span class="mono">${escapeHtml(via)}</span>${note}</div>
+            ${bars ? `<div class="go-windows">${bars}</div>` : ''}
+          </div>`;
+      })
+      .join('');
   }
 
   $('usageBars').addEventListener('pointermove', (event) => {

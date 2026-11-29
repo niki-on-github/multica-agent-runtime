@@ -8,7 +8,7 @@ Serves one page (static/) and a small JSON API:
     GET  /api/system              CPU / memory / network history, filesystems, GPUs, top processes
     GET  /api/workspaces          workspaces and their task directories: size, activity, in-use state
     POST /api/workspaces/delete   {"items":[{"dir":..., "task":..., "confirm":...}], "dry_run":bool}
-    GET  /api/usage               Claude Code token usage (local transcripts) and login
+    GET  /api/usage               Claude Code token usage (local transcripts) and login, OpenCode Go windows
     GET  /api/maintenance         cleanup settings, status, history, Docker / Nix usage
     POST /api/maintenance/run     {"steps":[...], "dry_run":bool}: start a cleanup job
     POST /api/maintenance/settings {"settings":{...}}: auto cleanup schedule and options
@@ -234,7 +234,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path in ("/api/usage", "/api/maintenance"):
             try:
-                payload = agents_info.claude_usage() if path == "/api/usage" else maintenance.payload()
+                if path == "/api/usage":
+                    payload = {**agents_info.claude_usage(), "opencode_go": agents_info.opencode_go_usage()}
+                else:
+                    payload = maintenance.payload()
             except Exception as exc:  # noqa: BLE001
                 self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"collection failed: {exc}")
                 return

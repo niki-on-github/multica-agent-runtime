@@ -1,8 +1,9 @@
 # shellcheck shell=python
-"""Agent CLIs (installed, version, login, running tasks) and Claude Code token usage.
+"""Agent CLIs (installed, version, login, running tasks), Claude Code token usage and OpenCode Go usage.
 
 Logins are detected like runtime-doctor does (credential files in $HOME, API keys in the
-environment); nothing is sent anywhere and no secret leaves this module.
+environment); no secret leaves this module. The only outbound request is the OpenCode Go usage
+query (see below), sent to OpenCode with the OpenCode Go key itself.
 
 Claude Code usage is computed locally from its session transcripts
 (`<config dir>/projects/**/*.jsonl`, one `usage` record per API response), deduplicated per
@@ -16,6 +17,7 @@ limit windows work (a block starts with the first message after the previous one
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -126,16 +128,21 @@ def agents() -> list[dict[str, Any]]:
     registered = set(daemon.get("agents") or []) if daemon.get("reachable") else None
     _latest, _history, processes = system_stats.sampler().snapshot()
     running = system_stats.agent_tasks(processes)
+    go_clis = opencode_go_clis()
     result = []
     for cli, label, version_key in AGENTS:
         tasks = [task for task in running if task["cli"] in (cli, f"{cli}2")]
+        login = _login(cli)
+        if cli in go_clis:
+            login = {**login, "logged_in": True, "opencode_go": True}
+            login.setdefault("method", "OpenCode Go")
         result.append(
             {
                 "cli": cli,
                 "label": label,
                 "installed": bool(shutil.which(cli)),
                 "version": versions.get(version_key, ""),
-                "login": _login(cli),
+                "login": login,
                 "registered": (cli in registered) if registered is not None else None,
                 "running": len(tasks),
                 "cpu": round(sum(task["cpu"] for task in tasks), 1),
@@ -313,3 +320,193 @@ def claude_usage(days: int = 30) -> dict[str, Any]:
         }
         _usage_cache["data"] = {"at": time.monotonic(), "value": value}
         return value
+
+
+# --- OpenCode Go usage -------------------------------------------------------------------------
+#
+# OpenCode Go is a subscription with three usage windows (rolling 5 hours, week, month). Any
+# harness can log in to it: OpenCode (`opencode-go` in its auth.json), Pi (`~/.pi/agent/auth.json`),
+# Oh My Pi (`auth_credentials` in `~/.omp/agent/agent.db`, or auth.json) and `OPENCODE_API_KEY`.
+# The windows come from OpenCode's (undocumented) `GET /zen/go/v1/usage` with the key as Bearer
+# token - the one outbound call of this module; `WEBUI_OPENCODE_GO_USAGE=0` disables it. Keys are
+# deduplicated by hash, queried once each and never returned; the API shows their last 4 chars.
+
+OPENCODE_GO_PROVIDER = "opencode-go"
+OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/usage"
+OPENCODE_GO_WINDOWS = (("rolling", "5 hours"), ("weekly", "Week"), ("monthly", "Month"))
+_go_cache: dict[str, dict[str, Any]] = {}
+_go_lock = threading.Lock()
+_go_session = os.urandom(16).hex()
+
+
+def _agent_homes() -> list[tuple[str, str]]:
+    """(home, suffix for labels): this user's home and the task sandbox's per-agent homes."""
+    homes = [(_home(), "")]
+    for path in sorted(glob.glob("/data/agent-homes/*")):
+        if os.path.isdir(path) and os.path.realpath(path) != os.path.realpath(_home()):
+            homes.append((path, f" ({os.path.basename(path)})"))
+    return homes
+
+
+def _auth_json_key(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            entry = (json.load(handle) or {}).get(OPENCODE_GO_PROVIDER)
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if isinstance(entry, dict) and isinstance(entry.get("key"), str):
+        return entry["key"].strip()
+    return ""
+
+
+def _omp_db_keys(path: str) -> list[str]:
+    if not _nonempty(path):
+        return []
+    import sqlite3  # noqa: PLC0415
+
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+    except sqlite3.Error:
+        return []
+    keys = []
+    try:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(auth_credentials)")}
+        if not {"provider", "credential_type", "data"} <= columns:
+            return []
+        where = " AND disabled_cause IS NULL" if "disabled_cause" in columns else ""
+        where += " AND salt IS NULL" if "salt" in columns else ""  # sealed (encrypted) rows
+        for (data,) in db.execute(
+            f"SELECT data FROM auth_credentials WHERE provider = ? AND credential_type = 'api_key'{where}",  # noqa: S608
+            (OPENCODE_GO_PROVIDER,),
+        ):
+            try:
+                key = (json.loads(data) or {}).get("key")
+            except (ValueError, AttributeError, TypeError):
+                continue
+            if isinstance(key, str) and key.strip():
+                keys.append(key.strip())
+    except sqlite3.Error:
+        return []
+    finally:
+        db.close()
+    return keys
+
+
+def _opencode_data(home: str) -> str:
+    xdg = os.environ.get("XDG_DATA_HOME") if home == _home() else ""
+    return os.path.join(xdg or os.path.join(home, ".local", "share"), "opencode")
+
+
+def opencode_go_keys() -> list[dict[str, Any]]:
+    """Every distinct OpenCode Go key on this machine with the harnesses it was found in."""
+    found: dict[str, dict[str, Any]] = {}
+
+    def add(key: str, source: str, cli: str) -> None:
+        if not key:
+            return
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        item = found.setdefault(digest, {"key": key, "id": digest[:12], "sources": [], "clis": set()})
+        if source not in item["sources"]:
+            item["sources"].append(source)
+        item["clis"].add(cli)
+
+    for home, suffix in _agent_homes():
+        add(_auth_json_key(os.path.join(_opencode_data(home), "auth.json")), f"opencode{suffix}", "opencode")
+        add(_auth_json_key(os.path.join(home, ".pi", "agent", "auth.json")), f"pi{suffix}", "pi")
+        add(_auth_json_key(os.path.join(home, ".omp", "agent", "auth.json")), f"omp{suffix}", "omp")
+        for key in _omp_db_keys(os.path.join(home, ".omp", "agent", "agent.db")):
+            add(key, f"omp{suffix}", "omp")
+    if _set("OPENCODE_API_KEY"):
+        add(os.environ["OPENCODE_API_KEY"].strip(), "OPENCODE_API_KEY", "env")
+    return list(found.values())
+
+
+def _go_fetch(key: str) -> dict[str, Any]:
+    """One usage request: {"windows": [...]} or {"error": ..., "http": status}."""
+    import urllib.error  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    request = urllib.request.Request(  # noqa: S310 - fixed https URL or the operator's override
+        store._env("WEBUI_OPENCODE_GO_URL") or OPENCODE_GO_URL,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {key}",
+            "User-Agent": "multica-agent-runtime-webui",
+            "x-opencode-session": _go_session,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=store._env_float("WEBUI_OPENCODE_GO_TIMEOUT", 5)) as response:  # noqa: S310
+            payload = json.loads(response.read(65536))
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        message = {
+            401: "key rejected or missing the usage:read permission",
+            403: "no OpenCode Go subscription for this key",
+        }.get(exc.code, f"HTTP {exc.code}")
+        return {"error": message, "http": exc.code}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {"error": f"unreachable: {getattr(exc, 'reason', exc)}"}
+    usage = payload.get("usage") if isinstance(payload, dict) else None
+    windows = []
+    for name, label in OPENCODE_GO_WINDOWS:
+        entry = usage.get(name) if isinstance(usage, dict) else None
+        if not isinstance(entry, dict) or not isinstance(entry.get("percent"), (int, float)):
+            continue
+        windows.append(
+            {
+                "id": name,
+                "label": label,
+                "percent": max(0, min(100, entry["percent"])),
+                "status": str(entry.get("status") or ""),
+                "resets_at": _parse_time(entry.get("resetsAt")),
+            }
+        )
+    if not windows:
+        return {"error": "unexpected response"}
+    return {"windows": windows}
+
+
+def opencode_go_usage() -> list[dict[str, Any]]:
+    """Usage windows per OpenCode Go key, cached per key (`WEBUI_OPENCODE_GO_CACHE_SECONDS`)."""
+    if not store._env_bool("WEBUI_OPENCODE_GO_USAGE", True):
+        return []
+    ttl = store._env_int("WEBUI_OPENCODE_GO_CACHE_SECONDS", 300)
+    result = []
+    with _go_lock:
+        keys = opencode_go_keys()
+        for item in keys:
+            cached = _go_cache.get(item["id"])
+            if not cached or time.monotonic() - cached["at"] >= ttl:
+                fetched = _go_fetch(item["key"])
+                last = (cached or {}).get("last_good")
+                if "windows" in fetched:
+                    last = {"windows": fetched["windows"], "checked_at": time.time()}
+                cached = {"at": time.monotonic(), "checked_at": time.time(), "fetched": fetched, "last_good": last}
+                _go_cache[item["id"]] = cached
+            fetched, last = cached["fetched"], cached["last_good"]
+            if fetched.get("http") == 403 and item["sources"] == ["OPENCODE_API_KEY"]:
+                continue  # a Zen key in the environment, not a Go login
+            result.append(
+                {
+                    "id": item["id"],
+                    "sources": item["sources"],
+                    "key_hint": f"…{item['key'][-4:]}" if len(item["key"]) > 8 else "",
+                    "checked_at": cached["checked_at"],
+                    "error": fetched.get("error"),
+                    "stale": "error" in fetched and last is not None,
+                    "windows": (last or {}).get("windows") or [],
+                    "windows_checked_at": (last or {}).get("checked_at"),
+                }
+            )
+        for stale_id in set(_go_cache) - {item["id"] for item in keys}:
+            del _go_cache[stale_id]
+    return result
+
+
+def opencode_go_clis() -> set[str]:
+    """Harnesses (opencode, pi, omp) that have an OpenCode Go key, for the login line."""
+    clis: set[str] = set()
+    for item in opencode_go_keys():
+        clis |= item["clis"]
+    return clis

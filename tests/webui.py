@@ -54,6 +54,7 @@ os.environ.update(
         "WEBUI_ACTIVITY_GRACE": "300",
         "WEBUI_RESOLVE_NAMES": "0",
         "WEBUI_DAEMON_URL": "http://127.0.0.1:9",  # closed port: daemon status stays "offline"
+        "WEBUI_OPENCODE_GO_URL": "http://127.0.0.1:9/zen/go/v1/usage",  # never reach opencode.ai with a real key
         "WEBUI_CACHE_SECONDS": "0",
         "WEBUI_KEEP_TRASH_HOURS": "0",
         "WEBUI_SCAN_BUDGET": "30",
@@ -471,6 +472,104 @@ class AgentsInfoTest(unittest.TestCase):
             shutil.rmtree(home, ignore_errors=True)
 
 
+    def test_opencode_go_usage(self) -> None:
+        import http.server  # noqa: PLC0415
+        import sqlite3  # noqa: PLC0415
+
+        shared, other = "oc_sk_shared_key_0001", "oc_sk_other_key_9999"
+        hits: list[str] = []
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                auth = self.headers.get("Authorization", "")
+                hits.append(auth)
+                if auth == f"Bearer {shared}":
+                    window = {"status": "ok", "percent": 42, "resetsAt": "2030-01-01T00:00:00.000Z"}
+                    limited = {"status": "rate-limited", "percent": 100, "resetsAt": "2030-01-02T00:00:00.000Z"}
+                    body = json.dumps({"usage": {"rolling": window, "weekly": window, "monthly": limited}}).encode()
+                    self.send_response(200)
+                else:
+                    body = b'{"error":{"message":"unauthorized"}}'
+                    self.send_response(401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        home = tempfile.mkdtemp(prefix="webui-go-")
+        saved_url = os.environ["WEBUI_OPENCODE_GO_URL"]
+        names = ("HOME", "XDG_DATA_HOME", "OPENCODE_API_KEY", "WEBUI_OPENCODE_GO_USAGE")
+        saved = {name: os.environ.get(name) for name in names}
+        try:
+            for name in names:
+                os.environ.pop(name, None)
+            os.environ["HOME"] = home
+            os.environ["WEBUI_OPENCODE_GO_URL"] = f"http://127.0.0.1:{stub.server_address[1]}/zen/go/v1/usage"
+            agents_info._go_cache.clear()
+            self.assertEqual(agents_info.opencode_go_usage(), [])
+            for rel, key in ((".local/share/opencode", shared), (".pi/agent", shared)):
+                os.makedirs(os.path.join(home, rel))
+                with open(os.path.join(home, rel, "auth.json"), "w", encoding="utf-8") as handle:
+                    json.dump({"opencode-go": {"type": "api", "key": key}, "google": {"type": "oauth"}}, handle)
+            os.makedirs(os.path.join(home, ".omp", "agent"))
+            db = sqlite3.connect(os.path.join(home, ".omp", "agent", "agent.db"))
+            db.execute("CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT, credential_type TEXT,"
+                       " data TEXT, salt TEXT, disabled_cause TEXT)")
+            rows = [("opencode-go", "api_key", json.dumps({"key": shared}), None, None),
+                    ("opencode-go", "api_key", json.dumps({"key": "oc_sk_disabled_0000"}), None, "revoked"),
+                    ("opencode-go", "api_key", "sealed-bytes", "salt", None)]
+            db.executemany("INSERT INTO auth_credentials (provider, credential_type, data, salt, disabled_cause)"
+                           " VALUES (?, ?, ?, ?, ?)", rows)
+            db.commit()
+            db.close()
+            os.environ["OPENCODE_API_KEY"] = other
+
+            usage = agents_info.opencode_go_usage()
+            self.assertEqual(len(usage), 2, usage)
+            first = next(item for item in usage if item["key_hint"] == "…0001")
+            self.assertEqual(first["sources"], ["opencode", "pi", "omp"])
+            self.assertIsNone(first["error"])
+            self.assertEqual([w["id"] for w in first["windows"]], ["rolling", "weekly", "monthly"])
+            self.assertEqual(first["windows"][0]["percent"], 42)
+            self.assertEqual(first["windows"][2]["status"], "rate-limited")
+            second = next(item for item in usage if item["key_hint"] == "…9999")
+            self.assertIn("usage:read", second["error"])
+            self.assertEqual(second["windows"], [])
+            self.assertEqual(sorted(hits), sorted([f"Bearer {shared}", f"Bearer {other}"]))  # one request per key
+            self.assertNotIn(shared, json.dumps(usage))
+            self.assertNotIn(other, json.dumps(usage))
+
+            agents_info.opencode_go_usage()
+            self.assertEqual(len(hits), 2)  # served from the cache
+            logins = {item["cli"]: item["login"] for item in agents_info.agents()}
+            self.assertTrue(logins["omp"]["opencode_go"])
+            self.assertTrue(logins["pi"]["opencode_go"])
+
+            stub.shutdown()
+            stub.server_close()
+            agents_info._go_cache[first["id"]]["at"] = 0  # expire it: upstream now unreachable
+            stale = next(item for item in agents_info.opencode_go_usage() if item["id"] == first["id"])
+            self.assertTrue(stale["stale"])
+            self.assertEqual(stale["windows"][0]["percent"], 42)
+
+            os.environ["WEBUI_OPENCODE_GO_USAGE"] = "0"
+            self.assertEqual(agents_info.opencode_go_usage(), [])
+        finally:
+            stub.server_close()
+            os.environ["WEBUI_OPENCODE_GO_URL"] = saved_url
+            agents_info._go_cache.clear()
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            shutil.rmtree(home, ignore_errors=True)
+
+
 class HttpApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -699,6 +798,7 @@ class HttpApiTest(unittest.TestCase):
         status, _, body = self.request("GET", "/api/usage", headers=auth)
         self.assertEqual(status, 200, body)
         self.assertIn("windows", json.loads(body))
+        self.assertIsInstance(json.loads(body)["opencode_go"], list)
         status, _, body = self.request("GET", "/api/agents", headers=auth)
         self.assertEqual([item["cli"] for item in json.loads(body)["clis"]], ["claude", "codex", "opencode", "pi", "omp"])
 
