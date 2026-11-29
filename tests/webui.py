@@ -551,7 +551,7 @@ class AgentsInfoTest(unittest.TestCase):
 
             stub.shutdown()
             stub.server_close()
-            agents_info._go_cache[first["id"]]["at"] = 0  # expire it: upstream now unreachable
+            agents_info._go_cache[first["id"]]["at"] = float("-inf")  # expire it (not 0: monotonic() counts from boot, CI VMs are minutes old); upstream now unreachable
             stale = next(item for item in agents_info.opencode_go_usage() if item["id"] == first["id"])
             self.assertTrue(stale["stale"])
             self.assertEqual(stale["windows"][0]["percent"], 42)
