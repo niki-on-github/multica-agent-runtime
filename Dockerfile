@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.13.0@sha256:ff3ce6c2356b4c938f9827a0753df212f36e38c9543dd83d3aabbadc4ee28c9f AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.14.0@sha256:2528dbe2ec4de4f56a1dcecb350adabc1d3d3070419c95b86f934034629d1b04 AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 AS nix
 FROM docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
@@ -160,7 +160,7 @@ ARG PLAYWRIGHT_VERSION=1.65.2
 # renovate: datasource=npm depName=@playwright/mcp
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 # renovate: datasource=npm depName=chrome-devtools-mcp
-ARG CHROME_DEVTOOLS_MCP_VERSION=1.14.0
+ARG CHROME_DEVTOOLS_MCP_VERSION=1.15.0
 # renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=12.25.1
 # terminal of the management web UI (served from node_modules, no build step)
