@@ -89,7 +89,7 @@ RUN if [ "$VARIANT" != cuda ]; then exit 0; fi; \
 # Chrome path /opt/google/chrome/chrome, so Playwright (channel "chrome") and chrome-devtools-mcp find
 # it without configuration. deb.deps in the archive lists the runtime libraries.
 # renovate: datasource=custom.chrome-for-testing depName=chrome-for-testing versioning=loose
-ARG CHROME_VERSION=158.0.8127.91
+ARG CHROME_VERSION=158.0.8127.107
 COPY rootfs/usr/local/lib/multica-agent-runtime/chrome-wrapper.sh /tmp/chrome-wrapper.sh
 RUN curl -fsSL -o /tmp/chrome.zip \
     "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"; \
@@ -183,13 +183,13 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.334
+ARG CLAUDE_CODE_VERSION=2.1.335
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.173.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
 # `opencode2`. Multica v0.12+ selects its v2/ACP backend from the CLI's major version.
 # renovate: datasource=npm depName=@opencode/cli
-ARG OPENCODE_VERSION=2.4.3
+ARG OPENCODE_VERSION=2.4.4
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
 ARG PI_VERSION=1.7.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
