@@ -15,7 +15,7 @@ FROM ghcr.io/multica-ai/multica-backend:v0.14.1@sha256:5f619a3fd21620ca746e66cef
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 AS nix
 FROM docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base-cpu
 # keep both on the same Ubuntu release (the Docker apt repo follows the base's codename)
@@ -183,7 +183,7 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.336
+ARG CLAUDE_CODE_VERSION=2.1.337
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.174.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.4.4
 ARG PI_VERSION=1.8.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.4.3
-ARG OMP_SHA256=ea713a087e5627cc4aecfba4385e6a47c8f428df85cf1ba61a8ec103e2f7388d
+ARG OMP_VERSION=v19.4.4
+ARG OMP_SHA256=4dd0a99606debdb0cc3bf374583ef687216cf977837d06c6d3cc998ce550f9f6
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
