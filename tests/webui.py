@@ -55,6 +55,7 @@ os.environ.update(
         "WEBUI_RESOLVE_NAMES": "0",
         "WEBUI_DAEMON_URL": "http://127.0.0.1:9",  # closed port: daemon status stays "offline"
         "WEBUI_OPENCODE_GO_URL": "http://127.0.0.1:9/zen/go/v1/usage",  # never reach opencode.ai with a real key
+        "WEBUI_CLAUDE_LIMITS_URL": "http://127.0.0.1:9/api/oauth/usage",  # never reach anthropic.com with a real token
         "WEBUI_CACHE_SECONDS": "0",
         "WEBUI_KEEP_TRASH_HOURS": "0",
         "WEBUI_SCAN_BUDGET": "30",
@@ -471,6 +472,92 @@ class AgentsInfoTest(unittest.TestCase):
                     os.environ[name] = value
             shutil.rmtree(home, ignore_errors=True)
 
+
+    def test_claude_limits(self) -> None:
+        import http.server  # noqa: PLC0415
+
+        good, bad, setup = "sk-ant-oat01-good-0001", "sk-ant-oat01-bad-9999", "sk-ant-oat01-setup-5555"
+        hits: list[str] = []
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                auth = self.headers.get("Authorization", "")
+                hits.append(auth)
+                if auth == f"Bearer {good}" and self.headers.get("anthropic-beta") == "oauth-2025-04-20":
+                    body = json.dumps({
+                        "five_hour": {"utilization": 34.0, "resets_at": "2030-01-01T00:00:00.123456+00:00"},
+                        "seven_day": {"utilization": 100, "resets_at": "2030-01-05T00:00:00+00:00"},
+                        "seven_day_opus": None,
+                        "seven_day_sonnet": {"utilization": 0.4, "resets_at": None},
+                    }).encode()
+                    self.send_response(200)
+                else:
+                    body = b'{"error":{"type":"authentication_error"}}'
+                    self.send_response(403 if auth == f"Bearer {setup}" else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+        threading.Thread(target=stub.serve_forever, daemon=True).start()
+        base = tempfile.mkdtemp(prefix="webui-limits-")
+        dirs = [os.path.join(base, name, ".claude") for name in ("a", "b", "c", "d")]
+        names = ("WEBUI_CLAUDE_DIRS", "WEBUI_CLAUDE_LIMITS", "WEBUI_CLAUDE_LIMITS_URL", "CLAUDE_CODE_OAUTH_TOKEN")
+        saved = {name: os.environ.get(name) for name in names}
+        future = (time.time() + 3600) * 1000
+        try:
+            for name in names:
+                os.environ.pop(name, None)
+            for path, token, expires in ((dirs[0], good, future), (dirs[1], good, future), (dirs[2], bad, future),
+                                         (dirs[3], "sk-ant-oat01-expired-7777", 1000)):
+                os.makedirs(path)
+                with open(os.path.join(path, ".credentials.json"), "w", encoding="utf-8") as handle:
+                    json.dump({"claudeAiOauth": {"accessToken": token, "expiresAt": expires, "subscriptionType": "pro"}}, handle)
+            os.environ["WEBUI_CLAUDE_DIRS"] = ",".join(dirs)
+            os.environ["WEBUI_CLAUDE_LIMITS_URL"] = f"http://127.0.0.1:{stub.server_address[1]}/api/oauth/usage"
+            os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = setup
+            agents_info._limits_cache.clear()
+
+            limits = agents_info.claude_limits()
+            self.assertEqual(len(limits), 3, limits)  # good (2 dirs), bad, expired; the setup-token 403 is hidden
+            first = next(item for item in limits if len(item["sources"]) == 2)
+            self.assertIsNone(first["error"])
+            self.assertEqual(first["subscription"], "pro")
+            self.assertEqual([w["id"] for w in first["windows"]], ["five_hour", "seven_day", "seven_day_sonnet"])
+            self.assertEqual(first["windows"][0]["percent"], 34)
+            self.assertAlmostEqual(first["windows"][0]["resets_at"], 1893456000.123456, places=3)
+            self.assertEqual(first["windows"][1]["status"], "rate-limited")
+            self.assertEqual(first["windows"][2]["percent"], 0.4)
+            errors = sorted(item["error"] for item in limits if item["error"])
+            self.assertEqual(len(errors), 2)
+            self.assertTrue(all("refresh" in error for error in errors))
+            self.assertEqual(sorted(hits), sorted([f"Bearer {good}", f"Bearer {bad}", f"Bearer {setup}"]))  # expired: no request
+            for token in (good, bad, setup):
+                self.assertNotIn(token, json.dumps(limits))
+
+            agents_info.claude_limits()
+            self.assertEqual(len(hits), 3)  # served from the cache
+
+            stub.shutdown()
+            stub.server_close()
+            agents_info._limits_cache[first["id"]]["at"] = float("-inf")  # expire it; upstream now unreachable
+            stale = next(item for item in agents_info.claude_limits() if item["id"] == first["id"])
+            self.assertTrue(stale["stale"])
+            self.assertEqual(stale["windows"][0]["percent"], 34)
+
+            os.environ["WEBUI_CLAUDE_LIMITS"] = "0"
+            self.assertEqual(agents_info.claude_limits(), [])
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            agents_info._limits_cache.clear()
+            shutil.rmtree(base, ignore_errors=True)
 
     def test_opencode_go_usage(self) -> None:
         import http.server  # noqa: PLC0415

@@ -136,14 +136,18 @@ UI). Five views:
 **Claude Code usage** is computed from Claude Code's own session transcripts
 (`~/.claude/projects/**/*.jsonl` and the sandbox's `/data/agent-homes/*/.claude`, one usage record per
 API response): tokens of the current 5-hour block (with its reset time), today, 7 and 30 days, per
-day and per model, plus the login (subscription type). Nothing is sent anywhere. The plan's
-percentage limits (`/usage` in Claude Code) are not in those files, so they are not shown.
+day and per model, plus the login (subscription type). The plan's percentage limits (`/usage` in
+Claude Code: 5-hour, weekly and per-model weekly window with reset times) are not in those files: for
+each distinct subscription login (`.credentials.json` in the same dirs, or `CLAUDE_CODE_OAUTH_TOKEN`) the
+UI asks Anthropic's own (undocumented) `GET https://api.anthropic.com/api/oauth/usage` at most every 5
+minutes, with that login's access token (never sent to the browser). An expired token is not refreshed
+by the UI (that would log the CLI out); the card says so and keeps the last answer until `claude` runs
+again. `WEBUI_CLAUDE_LIMITS=0` turns it off.
 
 **OpenCode Go usage** appears when any harness has an OpenCode Go key: OpenCode (`opencode-go` in
 `~/.local/share/opencode/auth.json`), Pi (`~/.pi/agent/auth.json`), Oh My Pi (`~/.omp/agent/agent.db` or
 `auth.json`), `OPENCODE_API_KEY`, and the same files in `/data/agent-homes/*`. Each distinct key is sent,
-at most every 5 minutes, to OpenCode's own (undocumented) `GET https://opencode.ai/zen/go/v1/usage` — the
-only outbound request of the UI — and the card shows the 5-hour, weekly and monthly percentage with reset
+at most every 5 minutes, to OpenCode's own (undocumented) `GET https://opencode.ai/zen/go/v1/usage`, and the card shows the 5-hour, weekly and monthly percentage with reset
 times, and which harnesses use the key (last 4 characters only; the key never reaches the browser). The key
 needs the `usage:read` permission (Console → API keys), otherwise the card says so. `WEBUI_OPENCODE_GO_USAGE=0`
 turns it off.
@@ -500,6 +504,7 @@ Nothing is baked in; the standard variables are read natively:
 | `WEBUI_STATE_DIR`, `WEBUI_AUTO_CLEANUP`, `WEBUI_CLEANUP_AT`, `WEBUI_CLEANUP_EVERY_HOURS` | `~/.local/state/multica-webui`, `0`, `04:00`, `0` | web UI maintenance: settings/history file, defaults of a fresh file: schedule on, daily time, or every N hours instead |
 | `WEBUI_CLEANUP_WORKSPACE_DAYS`, `WEBUI_CLEANUP_DOCKER_HOURS`, `WEBUI_CLEANUP_NIX_DAYS` | `7`, `72`, `14` | defaults: task data unused for N days, Docker objects older than N hours, Nix generations older than N days |
 | `WEBUI_CLAUDE_DIRS` | `$CLAUDE_CONFIG_DIR`, `/data/agent-homes/*/.claude` | Claude Code config dirs whose transcripts count for the usage card |
+| `WEBUI_CLAUDE_LIMITS`, `WEBUI_CLAUDE_LIMITS_CACHE_SECONDS`, `WEBUI_CLAUDE_LIMITS_URL` | `1`, `300`, `https://api.anthropic.com/api/oauth/usage` | web UI Claude plan limits (5-hour / weekly %): on/off, how long one login's answer is reused, usage endpoint |
 | `WEBUI_OPENCODE_GO_USAGE`, `WEBUI_OPENCODE_GO_CACHE_SECONDS`, `WEBUI_OPENCODE_GO_URL` | `1`, `300`, `https://opencode.ai/zen/go/v1/usage` | web UI OpenCode Go card: on/off, how long one key's answer is reused, usage endpoint |
 | `WEBUI_ENV` | `1` | web UI environment view: `1` masked listing + reveal, `masked` listing only, `0` off |
 | `WEBUI_SHELL`, `WEBUI_SHELL_MAX`, `WEBUI_ALLOWED_ORIGINS` | `1`, `8`, – | web UI terminal: on/off, concurrent sessions, extra allowed `Origin`s (comma separated) behind a proxy that rewrites `Host` |

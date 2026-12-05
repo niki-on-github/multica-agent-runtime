@@ -299,9 +299,14 @@
     const block = u.block;
     const w = u.windows || {};
     const now = Date.now() / 1000;
+    const limits = u.claude_limits || [];
+    renderClaudeLimits(limits);
+    /* the API's reset time beats the estimate from transcript timestamps (one login only: unambiguous) */
+    const apiReset = limits.length === 1 ? limits[0].windows.find((x) => x.id === 'five_hour')?.resets_at : null;
+    const blockEnd = apiReset && apiReset > now ? apiReset : block?.end;
     const tiles = [
       block
-        ? usageTile('Current 5-hour block', tokens(block.total), `${block.messages} responses · resets in ${duration(block.end - now)}`, breakdown(block))
+        ? usageTile('Current 5-hour block', tokens(block.total), `${block.messages} responses · resets in ${duration(blockEnd - now)}`, breakdown(block))
         : usageTile('Current 5-hour block', '–', 'no activity in the last 5 h'),
       usageTile('Today', tokens(w.today?.total), `${w.today?.messages || 0} responses · out ${tokens(w.today?.output)}`, breakdown(w.today || {})),
       usageTile('Last 7 days', tokens(w['7d']?.total), `${w['7d']?.sessions || 0} session${w['7d']?.sessions === 1 ? '' : 's'} · out ${tokens(w['7d']?.output)}`, breakdown(w['7d'] || {})),
@@ -324,37 +329,46 @@
     renderGoUsage(u.opencode_go || []);
   }
 
-  /* --- OpenCode Go usage ------------------------------------------------------------------- */
+  /* --- Subscription limit windows (Claude plan limits, OpenCode Go) ------------------------- */
+
+  /* one login/key: "via …" head with checked/error note, then a meter per window */
+  function limitWindows(k, via) {
+    const now = Date.now() / 1000;
+    const note = k.error
+      ? `<span class="go-error">${escapeHtml(k.stale ? `${k.error} · showing data from ${duration(now - k.windows_checked_at)} ago` : k.error)}</span>`
+      : `<span class="faint">checked ${escapeHtml(duration(Math.max(0, now - k.checked_at)))} ago</span>`;
+    const bars = k.windows
+      .map((w) => {
+        const level = w.status === 'rate-limited' || w.percent >= 100 ? 'full' : w.percent >= 80 ? 'high' : '';
+        const reset = w.resets_at ? `resets in ${duration(Math.max(0, w.resets_at - now))}` : '';
+        const title = w.resets_at ? new Date(w.resets_at * 1000).toLocaleString() : '';
+        return `
+          <div class="go-window ${level}" title="${escapeHtml(title)}">
+            <div class="go-window-head"><span class="label">${escapeHtml(w.label)}</span><strong>${escapeHtml(String(w.percent))}%</strong></div>
+            <div class="go-meter"><div style="width:${Math.min(100, w.percent)}%"></div></div>
+            <span class="hint">${escapeHtml(w.status === 'rate-limited' ? `limit reached · ${reset}` : reset)}</span>
+          </div>`;
+      })
+      .join('');
+    return `
+      <div class="go-key">
+        <div class="go-key-head"><span class="mono">${escapeHtml(via)}</span>${note}</div>
+        ${bars ? `<div class="go-windows">${bars}</div>` : ''}
+      </div>`;
+  }
+
+  function renderClaudeLimits(logins) {
+    $('claudeLimits').hidden = logins.length === 0;
+    $('claudeLimits').innerHTML = logins
+      .map((k) => limitWindows(k, `plan limits · ${k.sources.join(', ')}${k.subscription ? ` · ${k.subscription}` : ''}`))
+      .join('');
+  }
 
   function renderGoUsage(keys) {
     $('goUsageCard').hidden = keys.length === 0;
     if (!keys.length) return;
-    const now = Date.now() / 1000;
     $('goUsage').innerHTML = keys
-      .map((k) => {
-        const via = `via ${k.sources.join(', ')}${k.key_hint ? ` · key ${k.key_hint}` : ''}`;
-        const note = k.error
-          ? `<span class="go-error">${escapeHtml(k.stale ? `${k.error} · showing data from ${duration(now - k.windows_checked_at)} ago` : k.error)}</span>`
-          : `<span class="faint">checked ${escapeHtml(duration(Math.max(0, now - k.checked_at)))} ago</span>`;
-        const bars = k.windows
-          .map((w) => {
-            const level = w.status === 'rate-limited' || w.percent >= 100 ? 'full' : w.percent >= 80 ? 'high' : '';
-            const reset = w.resets_at ? `resets in ${duration(Math.max(0, w.resets_at - now))}` : '';
-            const title = w.resets_at ? new Date(w.resets_at * 1000).toLocaleString() : '';
-            return `
-              <div class="go-window ${level}" title="${escapeHtml(title)}">
-                <div class="go-window-head"><span class="label">${escapeHtml(w.label)}</span><strong>${escapeHtml(String(w.percent))}%</strong></div>
-                <div class="go-meter"><div style="width:${Math.min(100, w.percent)}%"></div></div>
-                <span class="hint">${escapeHtml(w.status === 'rate-limited' ? `limit reached · ${reset}` : reset)}</span>
-              </div>`;
-          })
-          .join('');
-        return `
-          <div class="go-key">
-            <div class="go-key-head"><span class="mono">${escapeHtml(via)}</span>${note}</div>
-            ${bars ? `<div class="go-windows">${bars}</div>` : ''}
-          </div>`;
-      })
+      .map((k) => limitWindows(k, `via ${k.sources.join(', ')}${k.key_hint ? ` · key ${k.key_hint}` : ''}`))
       .join('');
   }
 

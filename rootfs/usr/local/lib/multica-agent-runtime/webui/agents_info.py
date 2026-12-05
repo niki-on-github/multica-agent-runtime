@@ -2,16 +2,18 @@
 """Agent CLIs (installed, version, login, running tasks), Claude Code token usage and OpenCode Go usage.
 
 Logins are detected like runtime-doctor does (credential files in $HOME, API keys in the
-environment); no secret leaves this module. The only outbound request is the OpenCode Go usage
-query (see below), sent to OpenCode with the OpenCode Go key itself.
+environment); no secret leaves this module. The only outbound requests are the Claude plan-limit
+query (to Anthropic, with the Claude login's own token) and the OpenCode Go usage query (to
+OpenCode, with the OpenCode Go key itself), see below.
 
 Claude Code usage is computed locally from its session transcripts
 (`<config dir>/projects/**/*.jsonl`, one `usage` record per API response), deduplicated per
 message and request - the same data `/cost`-style tools read. Sources: `$CLAUDE_CONFIG_DIR` (or
 `~/.claude`) and the per-agent homes of the task sandbox (`/data/agent-homes/*/.claude`), or
 `WEBUI_CLAUDE_DIRS` (comma separated). Plan limits (the "% of your 5-hour limit" of `/usage`) are
-not exposed in these files; the 5-hour blocks below are computed from the timestamps the way the
-limit windows work (a block starts with the first message after the previous one expired).
+not in these files; they are queried separately (`claude_limits`). The 5-hour blocks below are
+computed from the timestamps the way the limit windows work (a block starts with the first
+message after the previous one expired).
 """
 
 from __future__ import annotations
@@ -322,13 +324,170 @@ def claude_usage(days: int = 30) -> dict[str, Any]:
         return value
 
 
+# --- Claude plan limits ------------------------------------------------------------------------
+#
+# The "% of your 5-hour / weekly limit" of Claude Code's `/usage` comes from Anthropic's
+# (undocumented) `GET /api/oauth/usage`, called with the subscription login's OAuth access token.
+# Tokens are read from `.credentials.json` of the same config dirs as the transcripts (and
+# `CLAUDE_CODE_OAUTH_TOKEN`), deduplicated by hash, queried once each and never returned. An
+# expired token is never refreshed here: refreshing rotates the refresh token and would log the
+# CLI out - the card says so and keeps the last good answer. `WEBUI_CLAUDE_LIMITS=0` disables it.
+
+CLAUDE_LIMITS_URL = "https://api.anthropic.com/api/oauth/usage"
+CLAUDE_LIMITS_WINDOWS = (
+    ("five_hour", "5 hours"),
+    ("seven_day", "Week"),
+    ("seven_day_opus", "Week · Opus"),
+    ("seven_day_sonnet", "Week · Sonnet"),
+)
+_limits_cache: dict[str, dict[str, Any]] = {}
+_limits_lock = threading.Lock()
+
+
+def _claude_config_dirs() -> list[str]:
+    raw = store._env("WEBUI_CLAUDE_DIRS")
+    dirs = [part.strip() for part in raw.split(",") if part.strip()] if raw else []
+    dirs = dirs or [_claude_dir(), *sorted(glob.glob("/data/agent-homes/*/.claude"))]
+    seen, out = set(), []
+    for path in dirs:
+        real = os.path.realpath(path)
+        if real not in seen:
+            seen.add(real)
+            out.append(path)
+    return out
+
+
+def claude_oauth_tokens() -> list[dict[str, Any]]:
+    """Every distinct Claude subscription access token on this machine with where it was found."""
+    found: dict[str, dict[str, Any]] = {}
+
+    def add(token: str, source: str, expires: Any = None, subscription: str = "") -> None:
+        if not token:
+            return
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        item = found.setdefault(digest, {"token": token, "id": digest[:12], "sources": [], "expires_at": None,
+                                         "subscription": subscription})
+        if source not in item["sources"]:
+            item["sources"].append(source)
+        if isinstance(expires, (int, float)):
+            item["expires_at"] = expires / 1000 if expires > 1e12 else expires
+
+    for path in _claude_config_dirs():
+        creds = os.path.join(path, ".credentials.json")
+        if not _nonempty(creds):
+            continue
+        try:
+            with open(creds, "r", encoding="utf-8") as handle:
+                oauth = (json.load(handle) or {}).get("claudeAiOauth") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        token = oauth.get("accessToken") if isinstance(oauth, dict) else None
+        if isinstance(token, str):
+            home = os.path.dirname(os.path.realpath(path))
+            label = "claude" if os.path.realpath(path) == os.path.realpath(_claude_dir()) else f"claude ({os.path.basename(home)})"
+            add(token.strip(), label, oauth.get("expiresAt"), str(oauth.get("subscriptionType") or ""))
+    if _set("CLAUDE_CODE_OAUTH_TOKEN"):
+        add(os.environ["CLAUDE_CODE_OAUTH_TOKEN"].strip(), "CLAUDE_CODE_OAUTH_TOKEN")
+    return list(found.values())
+
+
+def _limits_fetch(token: str) -> dict[str, Any]:
+    """One usage request: {"windows": [...]} or {"error": ..., "http": status}."""
+    import urllib.error  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    request = urllib.request.Request(  # noqa: S310 - fixed https URL or the operator's override
+        store._env("WEBUI_CLAUDE_LIMITS_URL") or CLAUDE_LIMITS_URL,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}",
+            "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "multica-agent-runtime-webui",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=store._env_float("WEBUI_CLAUDE_LIMITS_TIMEOUT", 5)) as response:  # noqa: S310
+            payload = json.loads(response.read(65536))
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        message = {
+            401: "token expired or revoked · run claude to refresh the login",
+            403: "this login cannot read plan limits",
+            429: "rate limited by Anthropic · retrying later",
+        }.get(exc.code, f"HTTP {exc.code}")
+        return {"error": message, "http": exc.code}
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return {"error": f"unreachable: {getattr(exc, 'reason', exc)}"}
+    windows = []
+    for name, label in CLAUDE_LIMITS_WINDOWS:
+        entry = payload.get(name) if isinstance(payload, dict) else None
+        if not isinstance(entry, dict) or not isinstance(entry.get("utilization"), (int, float)):
+            continue
+        percent = max(0, min(100, entry["utilization"]))
+        windows.append(
+            {
+                "id": name,
+                "label": label,
+                "percent": round(percent) if percent >= 1 or percent == 0 else round(percent, 1),
+                "status": "rate-limited" if percent >= 100 else "ok",
+                "resets_at": _parse_time(entry.get("resets_at")),
+            }
+        )
+    if not windows:
+        return {"error": "unexpected response"}
+    return {"windows": windows}
+
+
+def claude_limits() -> list[dict[str, Any]]:
+    """Plan-limit windows per Claude login, cached per token (`WEBUI_CLAUDE_LIMITS_CACHE_SECONDS`)."""
+    if not store._env_bool("WEBUI_CLAUDE_LIMITS", True):
+        return []
+    ttl = store._env_int("WEBUI_CLAUDE_LIMITS_CACHE_SECONDS", 300)
+    result = []
+    with _limits_lock:
+        tokens = claude_oauth_tokens()
+        for item in tokens:
+            cached = _limits_cache.get(item["id"])
+            expired = item["expires_at"] is not None and item["expires_at"] <= time.time()
+            if expired:
+                fetched = {"error": "token expired · run claude to refresh the login", "http": 401}
+                last = (cached or {}).get("last_good")
+                cached = {"at": time.monotonic(), "checked_at": time.time(), "fetched": fetched, "last_good": last}
+                _limits_cache[item["id"]] = cached
+            elif not cached or time.monotonic() - cached["at"] >= ttl:
+                fetched = _limits_fetch(item["token"])
+                last = (cached or {}).get("last_good")
+                if "windows" in fetched:
+                    last = {"windows": fetched["windows"], "checked_at": time.time()}
+                cached = {"at": time.monotonic(), "checked_at": time.time(), "fetched": fetched, "last_good": last}
+                _limits_cache[item["id"]] = cached
+            fetched, last = cached["fetched"], cached["last_good"]
+            if fetched.get("http") in (401, 403) and item["sources"] == ["CLAUDE_CODE_OAUTH_TOKEN"] and not last:
+                continue  # a long-lived `claude setup-token` without the profile scope
+            result.append(
+                {
+                    "id": item["id"],
+                    "sources": item["sources"],
+                    "subscription": item["subscription"],
+                    "checked_at": cached["checked_at"],
+                    "error": fetched.get("error"),
+                    "stale": "error" in fetched and last is not None,
+                    "windows": (last or {}).get("windows") or [],
+                    "windows_checked_at": (last or {}).get("checked_at"),
+                }
+            )
+        for stale_id in set(_limits_cache) - {item["id"] for item in tokens}:
+            del _limits_cache[stale_id]
+    return result
+
+
 # --- OpenCode Go usage -------------------------------------------------------------------------
 #
 # OpenCode Go is a subscription with three usage windows (rolling 5 hours, week, month). Any
 # harness can log in to it: OpenCode (`opencode-go` in its auth.json), Pi (`~/.pi/agent/auth.json`),
 # Oh My Pi (`auth_credentials` in `~/.omp/agent/agent.db`, or auth.json) and `OPENCODE_API_KEY`.
 # The windows come from OpenCode's (undocumented) `GET /zen/go/v1/usage` with the key as Bearer
-# token - the one outbound call of this module; `WEBUI_OPENCODE_GO_USAGE=0` disables it. Keys are
+# token; `WEBUI_OPENCODE_GO_USAGE=0` disables it. Keys are
 # deduplicated by hash, queried once each and never returned; the API shows their last 4 chars.
 
 OPENCODE_GO_PROVIDER = "opencode-go"

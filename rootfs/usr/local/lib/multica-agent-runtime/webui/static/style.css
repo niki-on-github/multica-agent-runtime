@@ -1586,6 +1586,10 @@ td.num .ws-dir {
   padding: 0 18px 16px;
 }
 
+.claude-limits .go-windows {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
 .go-key {
   display: flex;
   flex-direction: column;
