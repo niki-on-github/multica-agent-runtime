@@ -6,6 +6,7 @@ const UI = {
   views: {},
   current: null,
   daemon: null,
+  profileWarnings: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -157,6 +158,22 @@ function renderProcessView(view) {
   if (wasHidden) window.dispatchEvent(new Event('resize')); // the terminal panel fills the viewport
 }
 
+/* --- env profile warnings: tab badge and a banner outside the Profiles view ---------------- */
+
+function renderProfileWarnings(count) {
+  if (count == null) return;
+  UI.profileWarnings = Number(count) || 0;
+  const n = UI.profileWarnings;
+  $('profBadge').hidden = n === 0;
+  $('profBadge').textContent = String(n);
+  const banner = $('profileBanner');
+  const wasHidden = banner.hidden;
+  banner.hidden = n === 0 || UI.current === 'profiles';
+  $('profileBannerText').textContent =
+    `${n} env profile warning${n === 1 ? '' : 's'}: a task asked for a profile that does not exist, or a profile overrode a variable the task already had.`;
+  if (wasHidden !== banner.hidden) window.dispatchEvent(new Event('resize'));
+}
+
 /* --- router -------------------------------------------------------------------------------- */
 
 function registerView(name, view) {
@@ -174,6 +191,7 @@ function showView(name) {
   document.querySelectorAll('.tabs .tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === name));
   if (previous && UI.views[previous].hide) UI.views[previous].hide();
   if (UI.views[name].show) UI.views[name].show();
+  renderProfileWarnings(UI.profileWarnings);
 }
 
 function navigate(name) {
@@ -206,6 +224,7 @@ async function boot() {
     .then((data) => {
       renderDaemonPill(data.daemon);
       renderProcessView(data.process_view);
+      renderProfileWarnings(data.env_profile_warnings);
     })
     .catch(() => {});
 }

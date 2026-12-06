@@ -179,6 +179,7 @@
 
   function renderAgents(data) {
     renderDaemonPill(data.daemon);
+    renderProfileWarnings(data.env_profile_warnings);
     renderProcessView(data.process_view);
     const daemon = data.daemon || {};
     const pill = $('daemonPill');

@@ -104,7 +104,7 @@ auth: `TTYD_ARGS="--credential user:password"` (over TLS only).
 
 `webui` serves a management page for the runtime: one page, Python standard library plus xterm.js
 from the image, no build step, no Multica server access (it is deliberately not part of the Multica
-UI). Five views:
+UI). Six views:
 
 - **Overview**: the **agents** (Claude Code, Codex, OpenCode, Pi, Oh My Pi: version, login, registered
   with the daemon, running tasks), **Claude Code usage** and **OpenCode Go usage** (below), the daemon's status (`/health`: id,
@@ -129,6 +129,9 @@ UI). Five views:
   masked; **Reveal** / **Copy** fetch one value with a separate, CSRF-guarded and logged request.
   `WEBUI_AUTH*` is never shown. `WEBUI_ENV=masked` (or read-only mode) disables revealing,
   `WEBUI_ENV=0` the whole view.
+- **Profiles**: [env profiles](#env-profiles), sets of variables a task gets with
+  `AGENT_ENV_PROFILE=<name>`: create, edit, delete, and the warnings for unknown profiles and overridden
+  variables.
 - **Terminal**: browser terminals (xterm.js over a WebSocket to a PTY), several at once as tabs: a
   login shell, the shared tmux session `main` (the same one as `shell`'s `?arg=tmux`), or a shell
   opened directly in a task's directory ("Shell" in the agent and workspace lists).
@@ -370,6 +373,36 @@ Limits: when a subscription runs on extra usage, Claude falls back to the 5-minu
 see; `COLD_RESUME_IDLE_MINUTES=5` catches that at the cost of more fresh starts. An effort change does not count
 as cold. The settings are not named `MULTICA_*` because Multica drops such keys from an agent's custom env.
 
+## Env profiles
+
+Named sets of environment variables, managed in the web UI's **Profiles** view and applied to a task
+when its environment names them: set `AGENT_ENV_PROFILE=<name>` in an agent's custom env in Multica
+(several: `a,b`, applied in this order). The name is not `MULTICA_ENV_PROFILE` because Multica drops
+`MULTICA_*` keys from an agent's custom env. A pod-wide `AGENT_ENV_PROFILE` works too.
+
+- The entrypoint points every `MULTICA_<CLI>_PATH` at a shim (`profile-bin/<cli>`) in front of the
+  cold-resume guard and the sandbox; without `AGENT_ENV_PROFILE` it execs the next step directly.
+  With it, `agent-env-profile` loads the profiles, exports their variables and execs the next step.
+- **The profile wins**: a variable the task already has (agent custom env or pod env) is overridden.
+  Each override is a warning.
+- **Unknown profile**: the task runs without it, and that is a warning.
+- Warnings are printed into the task log (`agent-env-profile: WARN: …`), recorded in
+  `$WEBUI_STATE_DIR/env-profile-events.jsonl` and shown in the web UI: a banner on every view, a badge
+  on the Profiles tab, the list of warnings (dismissable) and the running tasks with the profiles they
+  got (`AGENT_ENV_PROFILE_APPLIED` / `_MISSING` / `_OVERRIDDEN` in the task's environment).
+- Profile variables are added to `AGENT_SANDBOX_PASS_ENV`, so the [task sandbox](#task-sandbox) keeps
+  secret-looking ones.
+- Stored in `$WEBUI_STATE_DIR/env-profiles.json` (default `~/.local/state/multica-webui/`, the home
+  volume; mode 0600, values in plain text like the CLI logins). The web UI and the daemon must see the
+  same file: same `/home/agent` volume, or set `AGENT_ENV_PROFILES_FILE` in both containers.
+- Changes apply from the next task on, no restart. A warm Claude/Codex session (warm pool, no
+  sandbox) keeps the environment it was started with.
+- Refused names: `MULTICA_*`, `AGENT_SANDBOX_*`, `AGENT_ENV_PROFILE*`, `HOME`, `PATH`, `PWD`,
+  `LD_PRELOAD`, `LD_AUDIT`, `WEBUI_AUTH*` and the shim chain's own variables. Values are masked in
+  the page like in the Environment view; editing a profile keeps a secret unless a new value is typed.
+- Read-only mode (`WEBUI_READ_ONLY`) shows the profiles but does not change them;
+  `WEBUI_ENV_PROFILES=0` hides the view, `AGENT_ENV_PROFILES=off` stops applying profiles.
+
 ## Docker-in-Docker
 
 Real `dockerd`, listening on `DOCKER_HOST=unix:///run/agent/docker.sock`, data in
@@ -506,6 +539,9 @@ Nothing is baked in; the standard variables are read natively:
 | `WEBUI_CLAUDE_DIRS` | `$CLAUDE_CONFIG_DIR`, `/data/agent-homes/*/.claude` | Claude Code config dirs whose transcripts count for the usage card |
 | `WEBUI_CLAUDE_LIMITS`, `WEBUI_CLAUDE_LIMITS_CACHE_SECONDS`, `WEBUI_CLAUDE_LIMITS_URL` | `1`, `300`, `https://api.anthropic.com/api/oauth/usage` | web UI Claude plan limits (5-hour / weekly %): on/off, how long one login's answer is reused, usage endpoint |
 | `WEBUI_OPENCODE_GO_USAGE`, `WEBUI_OPENCODE_GO_CACHE_SECONDS`, `WEBUI_OPENCODE_GO_URL` | `1`, `300`, `https://opencode.ai/zen/go/v1/usage` | web UI OpenCode Go card: on/off, how long one key's answer is reused, usage endpoint |
+| `AGENT_ENV_PROFILE` | – | agent custom env: the [env profiles](#env-profiles) a task gets (comma separated) |
+| `AGENT_ENV_PROFILES`, `WEBUI_ENV_PROFILES` | `on`, `1` | apply env profiles to tasks; the web UI's Profiles view |
+| `AGENT_ENV_PROFILES_FILE`, `AGENT_ENV_PROFILE_EVENTS` | `$WEBUI_STATE_DIR/env-profiles.json`, `$WEBUI_STATE_DIR/env-profile-events.jsonl` | profiles, warning log (set by the entrypoint) |
 | `WEBUI_ENV` | `1` | web UI environment view: `1` masked listing + reveal, `masked` listing only, `0` off |
 | `WEBUI_SHELL`, `WEBUI_SHELL_MAX`, `WEBUI_ALLOWED_ORIGINS` | `1`, `8`, – | web UI terminal: on/off, concurrent sessions, extra allowed `Origin`s (comma separated) behind a proxy that rewrites `Host` |
 | `WEBUI_SAMPLE_SECONDS`, `WEBUI_HISTORY`, `WEBUI_DISKS`, `WEBUI_DOCKER`, `WEBUI_XTERM_DIR` | `2`, `180`, `/data,/home/agent,/nix,/tmp`, `1`, `/usr/local/lib/node_modules` | web UI: resource sampling interval, samples kept, filesystems shown, list Docker containers, where `@xterm/xterm` is installed |

@@ -64,6 +64,7 @@ os.environ.update(
 )
 
 import agents_info  # noqa: E402
+import env_profiles  # noqa: E402
 import env_vars  # noqa: E402
 import maintenance  # noqa: E402
 import server as webui_server  # noqa: E402
@@ -657,6 +658,100 @@ class AgentsInfoTest(unittest.TestCase):
             shutil.rmtree(home, ignore_errors=True)
 
 
+class EnvProfilesTest(unittest.TestCase):
+    """Profiles in the web UI and agent-env-profile, which applies them to a task."""
+
+    def setUp(self) -> None:
+        for name in ("env-profiles.json", "env-profile-events.jsonl"):
+            try:
+                os.unlink(os.path.join(STATE, name))
+            except FileNotFoundError:
+                pass
+
+    def test_save_validate_and_mask(self) -> None:
+        saved = env_profiles.save(
+            {"name": "gpu", "description": "d", "vars": [{"name": "FOO", "value": "bar"}, {"name": "LLM_API_KEY", "value": "k-123"}]}
+        )
+        self.assertEqual([v["name"] for v in saved["vars"]], ["FOO", "LLM_API_KEY"])
+        secret = saved["vars"][1]
+        self.assertTrue(secret["secret"])
+        self.assertNotIn("k-123", json.dumps(env_profiles.payload()))
+        self.assertEqual(os.stat(env_profiles.profiles_file()).st_mode & 0o777, 0o600)
+        self.assertEqual(env_profiles.reveal("gpu", "LLM_API_KEY")["value"], "k-123")
+        for bad in (
+            {"name": "bad name", "vars": []},
+            {"name": "x", "vars": [{"name": "MULTICA_TOKEN", "value": "v"}]},
+            {"name": "x", "vars": [{"name": "AGENT_SANDBOX_DOCKER", "value": "0"}]},
+            {"name": "x", "vars": [{"name": "1X", "value": "v"}]},
+            {"name": "x", "vars": [{"name": "A", "value": "1"}, {"name": "A", "value": "2"}]},
+            {"name": "x", "vars": [{"name": "NEW", "value": None}]},
+            {"name": "gpu", "vars": []},  # exists
+        ):
+            with self.assertRaises(env_profiles.ProfileError, msg=bad):
+                env_profiles.save(bad)
+
+    def test_keep_secret_rename_delete(self) -> None:
+        env_profiles.save({"name": "a", "vars": [{"name": "TOKEN", "value": "t0p"}, {"name": "X", "value": "1"}]})
+        # null keeps the stored value, also across a rename
+        env_profiles.save({"original": "a", "name": "b", "vars": [{"name": "TOKEN", "value": None}, {"name": "X", "value": "2"}]})
+        names = [p["name"] for p in env_profiles.payload()["profiles"]]
+        self.assertEqual(names, ["b"])
+        self.assertEqual(env_profiles.reveal("b", "TOKEN")["value"], "t0p")
+        self.assertEqual(env_profiles.reveal("b", "X")["value"], "2")
+        env_profiles.delete("b")
+        self.assertEqual(env_profiles.payload()["profiles"], [])
+        with self.assertRaises(env_profiles.ProfileError):
+            env_profiles.delete("b")
+
+    def run_injector(self, env: dict[str, str]) -> dict[str, str]:
+        script = os.path.join(WEBUI, "..", "..", "..", "bin", "agent-env-profile")
+        if not os.path.isfile(script):
+            script = "/usr/local/bin/agent-env-profile"
+        dump = "import json, os; print(json.dumps(dict(os.environ)))"
+        out = subprocess.run(
+            [sys.executable, script, "x", "-c", dump],
+            env={
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": os.environ.get("HOME", "/tmp"),
+                "WEBUI_STATE_DIR": STATE,
+                "ENV_PROFILE_NEXT_X": sys.executable,
+                "MULTICA_TASK_ID": "task-1",
+                "MULTICA_AGENT_ID": "agent-1",
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        return json.loads(out.stdout)
+
+    def test_injection_override_and_missing(self) -> None:
+        env_profiles.save({"name": "p", "vars": [{"name": "FOO", "value": "profile"}, {"name": "API_TOKEN", "value": "tok"}]})
+        env = self.run_injector({"AGENT_ENV_PROFILE": "p,ghost", "FOO": "agent", "AGENT_SANDBOX_PASS_ENV": "OTHER"})
+        self.assertEqual(env["FOO"], "profile")  # the profile wins
+        self.assertEqual(env["API_TOKEN"], "tok")
+        self.assertEqual(env["AGENT_ENV_PROFILE_APPLIED"], "p")
+        self.assertEqual(env["AGENT_ENV_PROFILE_MISSING"], "ghost")
+        self.assertEqual(env["AGENT_ENV_PROFILE_OVERRIDDEN"], "FOO")
+        self.assertEqual(env["AGENT_SANDBOX_PASS_ENV"].split(","), ["OTHER", "API_TOKEN", "FOO"])
+        kinds = sorted((w["kind"], w["profile"]) for w in env_profiles.warnings())
+        self.assertEqual(kinds, [("missing", "ghost"), ("override", "p")])
+        self.assertEqual(env_profiles.payload()["warnings"][0]["task_id"], "task-1")
+        env_profiles.acknowledge()
+        self.assertEqual(env_profiles.payload()["warnings"], [])
+        # same value: no override; no task (a probe): no event
+        self.run_injector({"AGENT_ENV_PROFILE": "p", "FOO": "profile"})
+        self.run_injector({"AGENT_ENV_PROFILE": "ghost", "MULTICA_TASK_ID": ""})
+        self.assertEqual(env_profiles.payload()["warnings"], [])
+
+    def test_injection_survives_a_broken_file(self) -> None:
+        with open(env_profiles.profiles_file(), "w", encoding="utf-8") as handle:
+            handle.write("{broken")
+        env = self.run_injector({"AGENT_ENV_PROFILE": "p"})
+        self.assertEqual(env["AGENT_ENV_PROFILE_MISSING"], "p")
+
+
 class HttpApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -714,6 +809,7 @@ class HttpApiTest(unittest.TestCase):
             ("/overview.js", b"sparkline"),
             ("/terminal.js", b"WebSocket"),
             ("/env.js", b"revealValue"),
+            ("/profiles.js", b"env-profiles"),
             ("/maintenance.js", b"mntForm"),
             ("/style.css", b"--accent"),
             ("/favicon.svg", b"<svg"),
@@ -737,6 +833,24 @@ class HttpApiTest(unittest.TestCase):
         status, _, body = self.request("GET", "/api/health", headers=self.basic("admin", "s3cret"))
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["status"], "ok")
+
+    def test_env_profiles_endpoints(self) -> None:
+        auth = self.basic("admin", "s3cret")
+        body = {"name": "http-p", "vars": [{"name": "A", "value": "1"}]}
+        status, _, _ = self.request("POST", "/api/env-profiles/save", body, auth)
+        self.assertEqual(status, 403)  # no CSRF header
+        headers = {**auth, "X-WebUI": "1"}
+        status, _, data = self.request("POST", "/api/env-profiles/save", body, headers)
+        self.assertEqual(status, 200, data)
+        status, _, data = self.request("GET", "/api/env-profiles", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertIn("http-p", [p["name"] for p in json.loads(data)["profiles"]])
+        status, _, _ = self.request("POST", "/api/env-profiles/save", {"name": "x", "vars": [{"name": "MULTICA_X", "value": "1"}]}, headers)
+        self.assertEqual(status, 400)
+        status, _, _ = self.request("POST", "/api/env-profiles/delete", {"name": "http-p"}, headers)
+        self.assertEqual(status, 200)
+        status, _, data = self.request("GET", "/api/agents", headers=auth)
+        self.assertIn("env_profile_warnings", json.loads(data))
 
     def test_delete_needs_csrf_header(self) -> None:
         body = {"items": [{"dir": "keep-888888888888", "confirm": "keep-888888888888"}]}
@@ -1017,6 +1131,17 @@ class HttpApiTest(unittest.TestCase):
             response.read()
             connection.close()
             self.assertEqual(response.status, 403)  # read-only: no cleanup
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            connection.request(
+                "POST",
+                "/api/env-profiles/save",
+                body=json.dumps({"name": "ro", "vars": []}),
+                headers={"Content-Type": "application/json", "X-WebUI": "1"},
+            )
+            response = connection.getresponse()
+            response.read()
+            connection.close()
+            self.assertEqual(response.status, 403)  # read-only: profiles cannot change
             sock, head = self.ws_connect(origin=f"http://127.0.0.1:{port}", port=port, auth=False)
             sock.close()
             self.assertIn(b" 403 ", head.split(b"\r\n", 1)[0])

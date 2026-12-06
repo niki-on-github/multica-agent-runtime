@@ -4,7 +4,8 @@
 #   daemon (default)  Multica daemon in the foreground; Docker per DIND_MODE (default auto); agent
 #                     CLIs per task in bubblewrap per AGENT_SANDBOX (default off, see sandbox.sh);
 #                     WEBUI_EMBEDDED=1 also runs the management web UI in this container; Claude through
-#                     the cold-resume guard per COLD_RESUME (default on, see claude.sh)
+#                     the cold-resume guard per COLD_RESUME (default on, see claude.sh); env profiles
+#                     from the web UI per AGENT_ENV_PROFILE (see env-profile.sh)
 #   shell             web terminal (ttyd) on $TTYD_PORT: login shell, `?arg=tmux` for the tmux
 #                     session `main`; uses an existing
 #                     Docker daemon (the daemon container of the same pod), never starts one
@@ -36,6 +37,8 @@ LIB=/usr/local/lib/multica-agent-runtime
 . "$LIB/sandbox.sh"
 # shellcheck source=SCRIPTDIR/../lib/multica-agent-runtime/claude.sh
 . "$LIB/claude.sh"
+# shellcheck source=SCRIPTDIR/../lib/multica-agent-runtime/env-profile.sh
+. "$LIB/env-profile.sh"
 
 cmd=${1:-daemon}
 case "$cmd" in
@@ -97,6 +100,7 @@ run_daemon() {
   fi
   setup_sandbox
   setup_cold_resume
+  setup_env_profiles
   if [ "${WEBUI_EMBEDDED:-0}" = 1 ]; then
     start_embedded_webui
   fi

@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+# shellcheck shell=python
+"""agent-env-profile <cli> [args...]: applies env profiles to an agent CLI the daemon starts.
+
+The entrypoint points MULTICA_{CLAUDE,CODEX,OPENCODE,PI,OMP}_PATH at the shims in
+/usr/local/lib/multica-agent-runtime/profile-bin (see env-profile.sh); they exec this script when
+AGENT_ENV_PROFILE is set (an agent's custom env in Multica, or the pod env). It loads the named
+profiles (comma separated, applied in order) from the file the management web UI writes, exports
+their variables and execs the next command of the chain (ENV_PROFILE_NEXT_<CLI>: the cold-resume
+guard, the sandbox shim or the real CLI).
+
+  - a profile variable that is already set to another value is overridden (the profile wins) and
+    reported as an `override` event
+  - an unknown profile is reported as a `missing` event; the task runs without it
+  - the profile's variable names are added to AGENT_SANDBOX_PASS_ENV, so the task sandbox does not
+    drop secret-looking ones
+
+Events go to stderr (the Multica task log) and to AGENT_ENV_PROFILE_EVENTS (JSON lines), which the
+web UI shows as warnings. Nothing here may stop the task: any error is logged and the CLI starts.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+
+LIB = "/usr/local/lib/multica-agent-runtime"
+SHIM_DIRS = {f"{LIB}/profile-bin", f"{LIB}/sandbox-bin", f"{LIB}/guard-bin"}
+PROFILE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+VAR_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+# never set from a profile: the daemon protocol, the shim chain, the sandbox and the web UI's login
+RESERVED = re.compile(
+    r"^(MULTICA_.*|AGENT_ENV_PROFILE.*|ENV_PROFILE_NEXT_.*|AGENT_SANDBOX_.*|COLD_RESUME_NEXT|WEBUI_AUTH.*|"
+    r"HOME|PATH|PWD|OLDPWD|SHLVL|_|LD_PRELOAD|LD_AUDIT)$"
+)
+MAX_EVENTS_BYTES = 512 * 1024
+KEEP_EVENTS = 500
+
+
+def state_dir() -> str:
+    default = os.path.join(os.environ.get("HOME") or "/tmp", ".local", "state", "multica-webui")
+    return os.environ.get("WEBUI_STATE_DIR") or default
+
+
+def profiles_file() -> str:
+    return os.environ.get("AGENT_ENV_PROFILES_FILE") or os.path.join(state_dir(), "env-profiles.json")
+
+
+def events_file() -> str:
+    return os.environ.get("AGENT_ENV_PROFILE_EVENTS") or os.path.join(state_dir(), "env-profile-events.jsonl")
+
+
+def warn(message: str) -> None:
+    print(f"agent-env-profile: WARN: {message}", file=sys.stderr, flush=True)
+
+
+def record(event: dict) -> None:
+    """Append one event (JSON line); trims the file to the newest KEEP_EVENTS when it grows."""
+    path = events_file()
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "r+", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle.write(json.dumps(event, separators=(",", ":")) + "\n")
+            handle.flush()
+            if os.fstat(handle.fileno()).st_size > MAX_EVENTS_BYTES:
+                handle.seek(0)
+                lines = handle.readlines()[-KEEP_EVENTS:]
+                handle.seek(0)
+                handle.truncate()
+                handle.writelines(lines)
+    except OSError as exc:
+        warn(f"cannot record the event in {path}: {exc}")
+
+
+def load_profiles() -> dict:
+    path = profiles_file()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        warn(f"cannot read {path}: {exc}")
+        return {}
+    profiles = data.get("profiles") if isinstance(data, dict) else None
+    return profiles if isinstance(profiles, dict) else {}
+
+
+def next_command(cli: str) -> str:
+    nxt = os.environ.get(f"ENV_PROFILE_NEXT_{cli.upper()}", "")
+    if nxt:
+        return nxt
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory or os.path.realpath(directory) in SHIM_DIRS:
+            continue
+        candidate = os.path.join(directory, cli)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return cli
+
+
+def apply(env: dict[str, str], cli: str) -> None:
+    requested = [name.strip() for name in env.get("AGENT_ENV_PROFILE", "").split(",") if name.strip()]
+    if not requested:
+        return
+    profiles = load_profiles()
+    base = {
+        "ts": round(time.time(), 3),
+        "cli": cli,
+        "task_id": env.get("MULTICA_TASK_ID", ""),
+        "agent_id": env.get("MULTICA_AGENT_ID", ""),
+        "workspace_id": env.get("MULTICA_WORKSPACE_ID", ""),
+    }
+    # only tasks are reported: version/model probes carry no task and would repeat every warning
+    task = bool(base["task_id"])
+    applied: list[str] = []
+    missing: list[str] = []
+    overridden: set[str] = set()
+    names: set[str] = set()
+    for profile in requested:
+        entry = profiles.get(profile) if PROFILE_NAME.match(profile) else None
+        if not isinstance(entry, dict):
+            missing.append(profile)
+            continue
+        variables = entry.get("vars") if isinstance(entry.get("vars"), dict) else {}
+        changed = []
+        for name, value in variables.items():
+            if not isinstance(value, str) or not VAR_NAME.match(name) or RESERVED.match(name) or "\0" in value:
+                continue
+            # a value an earlier profile of this list set is not an override of the agent's env
+            if name in env and env[name] != value and name not in names:
+                changed.append(name)
+            env[name] = value
+            names.add(name)
+        applied.append(profile)
+        if changed:
+            overridden.update(changed)
+            if task:
+                warn(f"profile '{profile}' overrides {', '.join(sorted(changed))} (the profile wins)")
+                record({**base, "kind": "override", "profile": profile, "names": sorted(changed)})
+    for profile in missing:
+        if task:
+            warn(f"env profile '{profile}' not found (AGENT_ENV_PROFILE={env.get('AGENT_ENV_PROFILE')}): running without it")
+            record({**base, "kind": "missing", "profile": profile})
+    env["AGENT_ENV_PROFILE_APPLIED"] = ",".join(applied)
+    if missing:
+        env["AGENT_ENV_PROFILE_MISSING"] = ",".join(missing)
+    if overridden:
+        env["AGENT_ENV_PROFILE_OVERRIDDEN"] = ",".join(sorted(overridden))
+    if names:
+        current = [item for item in re.split(r"[,\s]+", env.get("AGENT_SANDBOX_PASS_ENV", "")) if item]
+        env["AGENT_SANDBOX_PASS_ENV"] = ",".join(dict.fromkeys(current + sorted(names)))
+    if task and applied:
+        print(f"agent-env-profile: applied {', '.join(applied)} ({len(names)} variable{'s' if len(names) != 1 else ''})", file=sys.stderr, flush=True)
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        print("usage: agent-env-profile <cli> [args...]", file=sys.stderr)
+        sys.exit(2)
+    cli = sys.argv[1]
+    env = dict(os.environ)
+    try:
+        apply(env, cli)
+    except Exception as exc:  # noqa: BLE001 - a broken profile must never stop the task
+        warn(f"profiles not applied: {exc}")
+        env = dict(os.environ)
+    command = next_command(cli)
+    try:
+        os.execvpe(command, [command, *sys.argv[2:]], env)
+    except OSError as exc:
+        print(f"agent-env-profile: cannot run {command}: {exc}", file=sys.stderr)
+        sys.exit(127)
+
+
+if __name__ == "__main__":
+    main()

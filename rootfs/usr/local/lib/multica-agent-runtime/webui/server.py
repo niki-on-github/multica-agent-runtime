@@ -15,6 +15,11 @@ Serves one page (static/) and a small JSON API:
     GET  /api/env/sources         environments that can be shown (webui, daemon, agent tasks)
     GET  /api/env?source=..       variables of one source, secrets masked
     POST /api/env/reveal          {"source":..., "name":...}: one unmasked value
+    GET  /api/env-profiles        env profiles (values masked), warnings, running tasks with a profile
+    POST /api/env-profiles/save   {"original":..., "name":..., "description":..., "vars":[{"name","value"|null}]}
+    POST /api/env-profiles/delete {"name":...}
+    POST /api/env-profiles/reveal {"profile":..., "name":...}: one unmasked value
+    POST /api/env-profiles/ack    mark the current warnings as seen
     GET  /api/terminal            WebSocket: browser terminal (?mode=shell|tmux&dir=..&task=..)
     GET  /api/health              liveness plus effective configuration
 
@@ -45,6 +50,7 @@ from typing import Any
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import agents_info  # noqa: E402
+import env_profiles  # noqa: E402
 import env_vars  # noqa: E402
 import maintenance  # noqa: E402
 import system_stats  # noqa: E402
@@ -62,10 +68,21 @@ STATIC_FILES = {
     "/workspaces.js": ("workspaces.js", "text/javascript; charset=utf-8"),
     "/terminal.js": ("terminal.js", "text/javascript; charset=utf-8"),
     "/env.js": ("env.js", "text/javascript; charset=utf-8"),
+    "/profiles.js": ("profiles.js", "text/javascript; charset=utf-8"),
     "/maintenance.js": ("maintenance.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
+POST_PATHS = (
+    "/api/workspaces/delete",
+    "/api/env/reveal",
+    "/api/maintenance/run",
+    "/api/maintenance/settings",
+    "/api/env-profiles/save",
+    "/api/env-profiles/delete",
+    "/api/env-profiles/reveal",
+    "/api/env-profiles/ack",
+)
 # xterm.js for the terminal, from node_modules (installed by the Dockerfile)
 VENDOR_FILES = {
     "/vendor/xterm.js": ("@xterm/xterm/lib/xterm.js", "text/javascript; charset=utf-8"),
@@ -264,6 +281,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(HTTPStatus.OK, payload)
             return
+        if path == "/api/env-profiles":
+            if not env_profiles.enabled():
+                self._error(HTTPStatus.FORBIDDEN, "env profiles disabled (WEBUI_ENV_PROFILES=0)")
+                return
+            try:
+                payload = env_profiles.payload()
+            except env_profiles.ProfileError as exc:
+                self._error(exc.status, str(exc))
+                return
+            payload["read_only"] = self.server.read_only  # type: ignore[attr-defined]
+            payload["reveal"] = self._env_mode() == "full"
+            self._json(HTTPStatus.OK, payload)
+            return
         if path in ("/api/system", "/api/agents"):
             try:
                 payload = system_stats.system_payload() if path == "/api/system" else system_stats.agents_payload()
@@ -273,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/agents":
                 payload["terminals"] = terminal.sessions_info()
                 payload["clis"] = agents_info.agents()
+                payload["env_profile_warnings"] = env_profiles.warning_count() if env_profiles.enabled() else 0
             self._json(HTTPStatus.OK, payload)
             return
         if path == "/api/workspaces":
@@ -292,14 +323,18 @@ class Handler(BaseHTTPRequestHandler):
             self._unauthorized()
             return
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/workspaces/delete", "/api/env/reveal", "/api/maintenance/run", "/api/maintenance/settings"):
+        if path not in POST_PATHS:
             self._error(HTTPStatus.NOT_FOUND, "not found")
             return
-        if path == "/api/env/reveal" and self._env_mode() != "full":
+        reveal = path in ("/api/env/reveal", "/api/env-profiles/reveal")
+        if path.startswith("/api/env-profiles/") and not env_profiles.enabled():
+            self._error(HTTPStatus.FORBIDDEN, "env profiles disabled (WEBUI_ENV_PROFILES=0)")
+            return
+        if reveal and self._env_mode() != "full":
             self._error(HTTPStatus.FORBIDDEN, "revealing values is disabled (WEBUI_ENV / read-only mode)")
             return
-        if path != "/api/env/reveal" and self.server.read_only:  # type: ignore[attr-defined]
-            self._error(HTTPStatus.FORBIDDEN, "read-only mode: deletion and cleanup are disabled")
+        if not reveal and self.server.read_only:  # type: ignore[attr-defined]
+            self._error(HTTPStatus.FORBIDDEN, "read-only mode: changes, deletion and cleanup are disabled")
             return
         # a cross-site form/fetch cannot set this header without a preflight, and the preflight fails
         # for a foreign origin: this is the CSRF guard, Basic credentials alone are not one
@@ -342,6 +377,28 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except OSError as exc:
                 self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"cannot save settings: {exc}")
+                return
+            self._json(HTTPStatus.OK, result)
+            return
+        if path.startswith("/api/env-profiles/"):
+            body = payload if isinstance(payload, dict) else {}
+            try:
+                if path == "/api/env-profiles/save":
+                    result = env_profiles.save(body)
+                    self.log_message("env profile %s saved (%d variables)", result["name"], len(result["vars"]))
+                elif path == "/api/env-profiles/delete":
+                    result = env_profiles.delete(body.get("name"))
+                    self.log_message("env profile %s deleted", result["deleted"])
+                elif path == "/api/env-profiles/reveal":
+                    result = env_profiles.reveal(body.get("profile"), body.get("name"))
+                    self.log_message("revealed %s of env profile %s", result["name"], result["profile"])
+                else:
+                    result = env_profiles.acknowledge()
+            except env_profiles.ProfileError as exc:
+                self._error(exc.status, str(exc))
+                return
+            except OSError as exc:
+                self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"cannot save env profiles: {exc}")
                 return
             self._json(HTTPStatus.OK, result)
             return
@@ -399,6 +456,7 @@ class Handler(BaseHTTPRequestHandler):
             "shell_reason": self.server.shell_reason(),  # type: ignore[attr-defined]
             "xterm": bool(node_modules_dir()),
             "env": self._env_mode(),
+            "env_profiles": env_profiles.enabled(),
             "home": os.environ.get("HOME", ""),
         }
 

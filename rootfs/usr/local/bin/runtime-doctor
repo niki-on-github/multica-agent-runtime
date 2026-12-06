@@ -103,6 +103,18 @@ if command -v claude >/dev/null; then
   fi
 fi
 
+section "env profiles"
+profiles=${AGENT_ENV_PROFILES_FILE:-${WEBUI_STATE_DIR:-$HOME/.local/state/multica-webui}/env-profiles.json}
+pevents=${AGENT_ENV_PROFILE_EVENTS:-${WEBUI_STATE_DIR:-$HOME/.local/state/multica-webui}/env-profile-events.jsonl}
+printf '  AGENT_ENV_PROFILES %s, file %s\n' "${AGENT_ENV_PROFILES:-on}" "$profiles"
+if [ -s "$profiles" ]; then
+  if n=$(jq -r '.profiles | keys | join(", ")' "$profiles" 2>/dev/null); then ok "profiles: ${n:-none}"
+  else bad "$profiles is not valid JSON: tasks run without profiles"; fi
+fi
+if [ -s "$pevents" ]; then
+  ok "recorded warnings: $(grep -c '"kind":"missing"' "$pevents") unknown profile, $(grep -c '"kind":"override"' "$pevents") override (see the web UI's Profiles view)"
+fi
+
 section "GPU"
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   nvidia-smi -L | sed 's/^/  [ok]   /'

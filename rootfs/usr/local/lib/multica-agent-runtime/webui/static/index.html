@@ -42,6 +42,10 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4H6a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2" /></svg>
             Environment
           </a>
+          <a href="#profiles" data-view="profiles" class="tab" id="profilesTab">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7M17 15l2 2 3-4" /></svg>
+            Profiles <span class="count warn" id="profBadge" hidden>0</span>
+          </a>
           <a href="#terminal" data-view="terminal" class="tab">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 4 4-4 4M12 17h7" /></svg>
             Terminal <span class="count" id="termCount" hidden>0</span>
@@ -63,6 +67,11 @@
       <div class="banner warn" id="blindBanner" hidden>
         <span class="banner-icon" aria-hidden="true">!</span>
         <span id="blindText"></span>
+      </div>
+
+      <div class="banner warn" id="profileBanner" hidden>
+        <span class="banner-icon" aria-hidden="true">!</span>
+        <span><span id="profileBannerText"></span> <a href="#profiles">Open Profiles</a></span>
       </div>
 
       <!-- ===== Overview ===================================================================== -->
@@ -421,6 +430,68 @@
         </section>
       </main>
 
+      <!-- ===== Env profiles ================================================================= -->
+      <main class="view" id="view-profiles" hidden>
+        <div class="banner warn" id="profWarnings" hidden>
+          <span class="banner-icon" aria-hidden="true">!</span>
+          <div class="prof-warnings">
+            <strong id="profWarningsTitle">Env profile warnings</strong>
+            <ul id="profWarningList"></ul>
+            <button class="btn small ghost" type="button" id="profAck">Dismiss recorded warnings</button>
+          </div>
+        </div>
+
+        <section class="panel prof-panel" id="profTasksPanel" hidden>
+          <div class="card-head"><h3>Running tasks with a profile</h3><span class="muted">from each task's environment</span></div>
+          <div class="table-wrap">
+            <table class="compact">
+              <thead><tr><th>Task</th><th>AGENT_ENV_PROFILE</th><th>Applied</th><th>Status</th></tr></thead>
+              <tbody id="profTaskRows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel prof-panel" id="profEditor" hidden>
+          <div class="card-head"><h3 id="profEditorTitle">New profile</h3><span class="muted">variables are set for every task with <code>AGENT_ENV_PROFILE=&lt;name&gt;</code></span></div>
+          <form class="settings prof-form" id="profForm" autocomplete="off">
+            <div class="settings-row">
+              <label class="field">Name <input name="name" required maxlength="64" pattern="[A-Za-z0-9_.\-]+" spellcheck="false" placeholder="e.g. gpu-team" /></label>
+              <label class="field grow">Description <input name="description" maxlength="500" placeholder="optional" /></label>
+            </div>
+            <table class="compact prof-vars">
+              <thead><tr><th>Variable</th><th>Value</th><th><span class="sr">Remove</span></th></tr></thead>
+              <tbody id="profVarRows"></tbody>
+            </table>
+            <div class="settings-actions">
+              <button class="btn small ghost" type="button" id="profAddVar">+ Variable</button>
+              <button class="btn small ghost" type="button" id="profImportToggle">Paste KEY=VALUE lines…</button>
+            </div>
+            <div class="prof-import" id="profImport" hidden>
+              <textarea id="profImportText" rows="5" spellcheck="false" placeholder="KEY=value&#10;OTHER_KEY=&quot;quoted value&quot;&#10;# comments and export prefixes are ignored"></textarea>
+              <button class="btn small" type="button" id="profImportApply">Add these</button>
+            </div>
+            <div class="settings-actions">
+              <button class="btn small" type="submit">Save profile</button>
+              <button class="btn small ghost" type="button" id="profCancel">Cancel</button>
+              <span class="muted small">Secret values stay unchanged unless you type a new one.</span>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="toolbar">
+            <button class="btn small" type="button" id="profNew">+ New profile</button>
+            <span class="muted" id="profSummary"></span>
+          </div>
+          <div id="profList" class="prof-list"></div>
+          <div class="empty small" id="profEmpty" hidden><p id="profEmptyText">No profiles yet.</p></div>
+          <footer class="panel-foot">
+            <span id="profNote">Set <code>AGENT_ENV_PROFILE=&lt;name&gt;</code> (comma separated for several) in an agent's custom env in Multica. The profile wins over variables the task already has.</span>
+            <span class="muted" id="profFile"></span>
+          </footer>
+        </section>
+      </main>
+
       <!-- ===== Terminal ===================================================================== -->
       <main class="view" id="view-terminal" hidden>
         <section class="panel term-panel">
@@ -481,6 +552,7 @@
     <script src="/workspaces.js"></script>
     <script src="/terminal.js"></script>
     <script src="/env.js"></script>
+    <script src="/profiles.js"></script>
     <script src="/maintenance.js"></script>
   </body>
 </html>
