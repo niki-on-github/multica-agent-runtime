@@ -106,7 +106,7 @@ fi
 section "env profiles"
 profiles=${AGENT_ENV_PROFILES_FILE:-${WEBUI_STATE_DIR:-$HOME/.local/state/multica-webui}/env-profiles.json}
 pevents=${AGENT_ENV_PROFILE_EVENTS:-${WEBUI_STATE_DIR:-$HOME/.local/state/multica-webui}/env-profile-events.jsonl}
-printf '  AGENT_ENV_PROFILES %s, file %s\n' "${AGENT_ENV_PROFILES:-on}" "$profiles"
+printf '  file %s\n' "$profiles"
 if [ -s "$profiles" ]; then
   if n=$(jq -r '.profiles | keys | join(", ")' "$profiles" 2>/dev/null); then ok "profiles: ${n:-none}"
   else bad "$profiles is not valid JSON: tasks run without profiles"; fi

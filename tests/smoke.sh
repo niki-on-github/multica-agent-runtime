@@ -129,8 +129,6 @@ prof_lib='. /usr/local/lib/multica-agent-runtime/common.sh; AGENT_ENV_FILE=/dev/
 out=$(env -u MULTICA_CLAUDE_PATH bash -c "$prof_lib; setup_cold_resume 2>/dev/null; setup_env_profiles 2>/dev/null; echo \$MULTICA_CLAUDE_PATH \$ENV_PROFILE_NEXT_CLAUDE")
 [ "$out" = "/usr/local/lib/multica-agent-runtime/profile-bin/claude /usr/local/lib/multica-agent-runtime/guard-bin/claude" ] \
   || fail "env profile wiring: $out"
-[ -z "$(env -u MULTICA_CLAUDE_PATH AGENT_ENV_PROFILES=off bash -c "$prof_lib; setup_env_profiles; echo \${MULTICA_CLAUDE_PATH:-}")" ] \
-  || fail "AGENT_ENV_PROFILES=off still wraps the CLIs"
 pdir=$(mktemp -d)
 echo '{"profiles":{"smoke":{"vars":{"SMOKE_VAR":"from-profile"}}}}' > "$pdir/p.json"
 out=$(env AGENT_ENV_PROFILES_FILE="$pdir/p.json" AGENT_ENV_PROFILE_EVENTS="$pdir/e.jsonl" AGENT_ENV_PROFILE=smoke \

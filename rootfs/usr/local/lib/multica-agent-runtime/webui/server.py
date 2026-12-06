@@ -282,9 +282,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, payload)
             return
         if path == "/api/env-profiles":
-            if not env_profiles.enabled():
-                self._error(HTTPStatus.FORBIDDEN, "env profiles disabled (WEBUI_ENV_PROFILES=0)")
-                return
             try:
                 payload = env_profiles.payload()
             except env_profiles.ProfileError as exc:
@@ -303,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/agents":
                 payload["terminals"] = terminal.sessions_info()
                 payload["clis"] = agents_info.agents()
-                payload["env_profile_warnings"] = env_profiles.warning_count() if env_profiles.enabled() else 0
+                payload["env_profile_warnings"] = env_profiles.warning_count()
             self._json(HTTPStatus.OK, payload)
             return
         if path == "/api/workspaces":
@@ -327,9 +324,6 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "not found")
             return
         reveal = path in ("/api/env/reveal", "/api/env-profiles/reveal")
-        if path.startswith("/api/env-profiles/") and not env_profiles.enabled():
-            self._error(HTTPStatus.FORBIDDEN, "env profiles disabled (WEBUI_ENV_PROFILES=0)")
-            return
         if reveal and self._env_mode() != "full":
             self._error(HTTPStatus.FORBIDDEN, "revealing values is disabled (WEBUI_ENV / read-only mode)")
             return
@@ -456,7 +450,6 @@ class Handler(BaseHTTPRequestHandler):
             "shell_reason": self.server.shell_reason(),  # type: ignore[attr-defined]
             "xterm": bool(node_modules_dir()),
             "env": self._env_mode(),
-            "env_profiles": env_profiles.enabled(),
             "home": os.environ.get("HOME", ""),
         }
 

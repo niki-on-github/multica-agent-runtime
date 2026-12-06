@@ -104,9 +104,7 @@
     const inUse = new Map();
     (d.tasks || []).forEach((t) => t.applied.forEach((n) => inUse.set(n, (inUse.get(n) || 0) + 1)));
     $('profNew').disabled = readOnly();
-    $('profSummary').textContent = `${profiles.length} profile${profiles.length === 1 ? '' : 's'}${readOnly() ? ' · read-only mode' : ''}${
-      d.injection === 'off' ? ' · AGENT_ENV_PROFILES=off: profiles are not applied' : ''
-    }`;
+    $('profSummary').textContent = `${profiles.length} profile${profiles.length === 1 ? '' : 's'}${readOnly() ? ' · read-only mode' : ''}`;
     $('profFile').textContent = d.file || '';
     $('profEmpty').hidden = profiles.length > 0;
     $('profEmptyText').textContent = 'No profiles yet. Create one, then set AGENT_ENV_PROFILE=<name> in an agent’s custom env in Multica.';

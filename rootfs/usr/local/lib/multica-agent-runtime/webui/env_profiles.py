@@ -45,10 +45,6 @@ class ProfileError(Exception):
         self.status = status
 
 
-def enabled() -> bool:
-    return store._env("WEBUI_ENV_PROFILES", "1").strip().lower() not in ("0", "false", "no", "off")
-
-
 def _state_dir() -> str:
     default = os.path.join(os.environ.get("HOME") or "/tmp", ".local", "state", "multica-webui")
     return store._env("WEBUI_STATE_DIR") or default
@@ -213,7 +209,7 @@ def running_tasks() -> list[dict[str, Any]]:
                 "applied": split("AGENT_ENV_PROFILE_APPLIED"),
                 "missing": split("AGENT_ENV_PROFILE_MISSING"),
                 "overridden": split("AGENT_ENV_PROFILE_OVERRIDDEN"),
-                # no APPLIED marker: started before the profile shim was in place (or AGENT_ENV_PROFILES=off)
+                # no APPLIED marker: started before the profile shim was in place (the runner was not restarted after the update)
                 "unhandled": "AGENT_ENV_PROFILE_APPLIED" not in env,
             }
         )
@@ -228,7 +224,6 @@ def payload() -> dict[str, Any]:
     return {
         "generated_at": time.time(),
         "file": profiles_file(),
-        "injection": store._env("AGENT_ENV_PROFILES", "on"),
         "profiles": [_public(name, profiles[name]) for name in sorted(profiles, key=str.lower) if isinstance(profiles[name], dict)],
         "warnings": recent,
         "warnings_acknowledged_at": acknowledged or None,

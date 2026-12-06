@@ -400,8 +400,7 @@ when its environment names them: set `AGENT_ENV_PROFILE=<name>` in an agent's cu
 - Refused names: `MULTICA_*`, `AGENT_SANDBOX_*`, `AGENT_ENV_PROFILE*`, `HOME`, `PATH`, `PWD`,
   `LD_PRELOAD`, `LD_AUDIT`, `WEBUI_AUTH*` and the shim chain's own variables. Values are masked in
   the page like in the Environment view; editing a profile keeps a secret unless a new value is typed.
-- Read-only mode (`WEBUI_READ_ONLY`) shows the profiles but does not change them;
-  `WEBUI_ENV_PROFILES=0` hides the view, `AGENT_ENV_PROFILES=off` stops applying profiles.
+- Always on (no switch). Read-only mode (`WEBUI_READ_ONLY`) shows the profiles but does not change them.
 
 ## Docker-in-Docker
 
@@ -540,7 +539,6 @@ Nothing is baked in; the standard variables are read natively:
 | `WEBUI_CLAUDE_LIMITS`, `WEBUI_CLAUDE_LIMITS_CACHE_SECONDS`, `WEBUI_CLAUDE_LIMITS_URL` | `1`, `300`, `https://api.anthropic.com/api/oauth/usage` | web UI Claude plan limits (5-hour / weekly %): on/off, how long one login's answer is reused, usage endpoint |
 | `WEBUI_OPENCODE_GO_USAGE`, `WEBUI_OPENCODE_GO_CACHE_SECONDS`, `WEBUI_OPENCODE_GO_URL` | `1`, `300`, `https://opencode.ai/zen/go/v1/usage` | web UI OpenCode Go card: on/off, how long one key's answer is reused, usage endpoint |
 | `AGENT_ENV_PROFILE` | – | agent custom env: the [env profiles](#env-profiles) a task gets (comma separated) |
-| `AGENT_ENV_PROFILES`, `WEBUI_ENV_PROFILES` | `on`, `1` | apply env profiles to tasks; the web UI's Profiles view |
 | `AGENT_ENV_PROFILES_FILE`, `AGENT_ENV_PROFILE_EVENTS` | `$WEBUI_STATE_DIR/env-profiles.json`, `$WEBUI_STATE_DIR/env-profile-events.jsonl` | profiles, warning log (set by the entrypoint) |
 | `WEBUI_ENV` | `1` | web UI environment view: `1` masked listing + reveal, `masked` listing only, `0` off |
 | `WEBUI_SHELL`, `WEBUI_SHELL_MAX`, `WEBUI_ALLOWED_ORIGINS` | `1`, `8`, – | web UI terminal: on/off, concurrent sessions, extra allowed `Origin`s (comma separated) behind a proxy that rewrites `Host` |
