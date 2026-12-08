@@ -189,13 +189,13 @@ ARG CODEX_VERSION=0.174.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
 # `opencode2`. Multica v0.12+ selects its v2/ACP backend from the CLI's major version.
 # renovate: datasource=npm depName=@opencode/cli
-ARG OPENCODE_VERSION=2.4.5
+ARG OPENCODE_VERSION=2.4.6
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
 ARG PI_VERSION=1.8.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.4.8
-ARG OMP_SHA256=b1e7f6ef160ff8db2795ea34086a4f147909baa7dc57752845edd3a5276b8631
+ARG OMP_VERSION=v19.4.9
+ARG OMP_SHA256=c75620e4733fb5d49cb2d0690c50758c2594bce64e6c30604b7adc3e9cb5c156
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
