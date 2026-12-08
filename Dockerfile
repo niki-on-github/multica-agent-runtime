@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.14.1@sha256:5f619a3fd21620ca746e66cef3022bee208fb18f663182e70dce858484e9f9a0 AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.14.2@sha256:5918f02596adb4941cbb2bee351b624e69b5fd0057108e2e213d9a4d09e43d91 AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 AS nix
 FROM docker.io/library/node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
@@ -89,7 +89,7 @@ RUN if [ "$VARIANT" != cuda ]; then exit 0; fi; \
 # Chrome path /opt/google/chrome/chrome, so Playwright (channel "chrome") and chrome-devtools-mcp find
 # it without configuration. deb.deps in the archive lists the runtime libraries.
 # renovate: datasource=custom.chrome-for-testing depName=chrome-for-testing versioning=loose
-ARG CHROME_VERSION=158.0.8127.107
+ARG CHROME_VERSION=159.0.8154.59
 COPY rootfs/usr/local/lib/multica-agent-runtime/chrome-wrapper.sh /tmp/chrome-wrapper.sh
 RUN curl -fsSL -o /tmp/chrome.zip \
     "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip"; \
@@ -162,7 +162,7 @@ ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 # renovate: datasource=npm depName=chrome-devtools-mcp
 ARG CHROME_DEVTOOLS_MCP_VERSION=1.15.0
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.26.0
+ARG PNPM_VERSION=12.28.0
 # terminal of the management web UI (served from node_modules, no build step)
 # renovate: datasource=npm depName=@xterm/xterm
 ARG XTERM_VERSION=6.0.0
