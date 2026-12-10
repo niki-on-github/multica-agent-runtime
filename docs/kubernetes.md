@@ -197,6 +197,58 @@ own shell hostname. They can share the secret.
 Restart the `app` container after a new CLI login in the shell: the Multica daemon detects CLIs and
 their models at start.
 
+## Declarative env profiles
+
+[Env profiles](../README.md#declarative-profiles-configmap--secret) (variables and MCP servers) can be
+defined in Git instead of the web UI: a ConfigMap for the definitions, a Secret for the tokens, both in
+one projected volume at `/etc/multica-agent-runtime/profiles` of the `app` and `webui` containers.
+Files of the same profile are merged (`gitea.json` + `gitea.secret.json`); the web UI shows the
+entries locked.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: multica-profiles}
+data:
+  gitea.json: |
+    {"description": "Gitea tools",
+     "vars": {"GITEA_HOST": "https://git.example.lan"},
+     "mcp": {"gitea": {"command": "gitea-mcp", "args": ["-t", "stdio", "-host", "${GITEA_HOST}"],
+                       "env": {"GITEA_ACCESS_TOKEN": "${GITEA_TOKEN}"}}}}
+  docs.json: |
+    {"mcp": {"docs": {"type": "http", "url": "https://docs.example.lan/mcp",
+                      "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"}}}}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: multica-profiles-secret}
+stringData:
+  gitea.secret.json: '{"vars": {"GITEA_TOKEN": "..."}}'
+  docs.secret.json: '{"vars": {"DOCS_TOKEN": "..."}}'
+```
+
+```yaml
+      containers:
+        - name: app
+          volumeMounts:
+            - {name: profiles, mountPath: /etc/multica-agent-runtime/profiles, readOnly: true}
+        - name: webui
+          volumeMounts:
+            - {name: profiles, mountPath: /etc/multica-agent-runtime/profiles, readOnly: true}
+      volumes:
+        - name: profiles
+          projected:
+            defaultMode: 0440            # readable by the agent user (fsGroup / runAsGroup 1000)
+            sources:
+              - configMap: {name: multica-profiles}
+              - secret: {name: multica-profiles-secret}
+```
+
+An agent selects it with `AGENT_ENV_PROFILE=gitea` (or `gitea,docs`) in its custom env in Multica.
+Changes reach new tasks after the kubelet's volume sync (about a minute); no restart. Do not mount
+single files with `subPath`: those are not updated. `runtime-doctor` lists the profiles it reads and
+any broken file.
+
 ## Rootful variant
 
 Replace the `app` security context with `privileged: true`, `runAsUser: 0`, drop `hostUsers: false`,

@@ -752,6 +752,246 @@ class EnvProfilesTest(unittest.TestCase):
         self.assertEqual(env["AGENT_ENV_PROFILE_MISSING"], "p")
 
 
+def read_text(path: str) -> str:
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+class DeclarativeProfilesTest(unittest.TestCase):
+    """Profiles from a ConfigMap / Secret directory, MCP servers and their translation per CLI."""
+
+    def setUp(self) -> None:
+        for name in ("env-profiles.json", "env-profile-events.jsonl"):
+            try:
+                os.unlink(os.path.join(STATE, name))
+            except FileNotFoundError:
+                pass
+        self.decl = tempfile.mkdtemp(prefix="profiles-decl-")
+        os.environ["AGENT_PROFILES_DIR"] = self.decl
+        self.task = tempfile.mkdtemp(prefix="profiles-task-")
+        self.workdir = os.path.join(self.task, "workdir")
+        os.makedirs(self.workdir)
+        # the "CLI": prints its environment and arguments
+        self.dump = os.path.join(self.task, "dump")
+        with open(self.dump, "w", encoding="utf-8") as handle:
+            handle.write(f"#!{sys.executable}\nimport json, os, sys\nprint(json.dumps({{'env': dict(os.environ), 'argv': sys.argv[1:]}}))\n")
+        os.chmod(self.dump, 0o755)
+
+    def tearDown(self) -> None:
+        os.environ.pop("AGENT_PROFILES_DIR", None)
+        shutil.rmtree(self.decl, ignore_errors=True)
+        shutil.rmtree(self.task, ignore_errors=True)
+
+    def write(self, name: str, data: object) -> None:
+        # like a Kubernetes volume: the file is a link into ..data/
+        data_dir = os.path.join(self.decl, "..data")
+        os.makedirs(data_dir, exist_ok=True)
+        with open(os.path.join(data_dir, name), "w", encoding="utf-8") as handle:
+            handle.write(data if isinstance(data, str) else json.dumps(data))
+        if not os.path.lexists(os.path.join(self.decl, name)):
+            os.symlink(os.path.join("..data", name), os.path.join(self.decl, name))
+
+    def run_cli(self, cli: str, env: dict[str, str], args: list[str] | None = None, task: str = "task-9") -> dict:
+        script = os.path.join(WEBUI, "..", "..", "..", "bin", "agent-env-profile")
+        if not os.path.isfile(script):
+            script = "/usr/local/bin/agent-env-profile"
+        out = subprocess.run(
+            [sys.executable, script, cli, *(args or [])],
+            env={
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": self.task,
+                "WEBUI_STATE_DIR": STATE,
+                "AGENT_PROFILES_DIR": self.decl,
+                f"ENV_PROFILE_NEXT_{cli.upper()}": self.dump,
+                "MULTICA_TASK_ID": task,
+                **env,
+            },
+            cwd=self.workdir,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        result = json.loads(out.stdout)
+        result["stderr"] = out.stderr
+        return result
+
+    def kinds(self) -> list[tuple[str, str]]:
+        return sorted((w["kind"], ",".join(w.get("names") or [])) for w in env_profiles.warnings())
+
+    def gitea(self) -> None:
+        self.write("gitea.json", {
+            "description": "from git",
+            "vars": {"GITEA_URL": "https://git.lan"},
+            "mcp": {"gitea": {"command": "gitea-mcp", "args": ["-host", "${GITEA_URL}"], "env": {"GITEA_ACCESS_TOKEN": "${GITEA_TOKEN}"}}},
+        })
+        self.write("gitea.secret.json", {"vars": {"GITEA_TOKEN": "s3cr3t"}})
+
+    def test_merge_lock_and_shadow(self) -> None:
+        env_profiles.save({"name": "gitea", "vars": [{"name": "GITEA_URL", "value": "ui-value"}, {"name": "OWN", "value": "1"}]})
+        self.gitea()
+        self.write("broken.json", "{nope")
+        self.write("multi.json", {"profiles": {"a": {"vars": {"MULTICA_X": "no", "A": "1"}}, "bad name": {}}})
+        payload = env_profiles.payload()
+        self.assertTrue(payload["declarative_present"])
+        errors = " ".join(e["file"] + " " + e["error"] for e in payload["declarative_errors"])
+        for part in ("broken.json", "MULTICA_X", "bad name"):
+            self.assertIn(part, errors)
+        profiles = {p["name"]: p for p in payload["profiles"]}
+        self.assertEqual(sorted(profiles), ["a", "gitea"])
+        gitea = profiles["gitea"]
+        self.assertTrue(gitea["ui"] and gitea["declarative"])
+        self.assertEqual(gitea["files"], ["gitea.json", "gitea.secret.json"])
+        variables = {v["name"]: v for v in gitea["vars"]}
+        self.assertEqual(variables["GITEA_URL"]["value"], "https://git.lan")  # declarative wins
+        self.assertTrue(variables["GITEA_URL"]["locked"] and variables["GITEA_URL"]["shadowed"])
+        self.assertEqual(variables["GITEA_TOKEN"]["file"], "gitea.secret.json")
+        self.assertTrue(variables["GITEA_TOKEN"]["secret"])
+        self.assertFalse(variables["OWN"]["locked"])
+        self.assertNotIn("s3cr3t", json.dumps(payload))
+        self.assertEqual(env_profiles.reveal("gitea", "GITEA_TOKEN")["value"], "s3cr3t")
+        server = gitea["mcp"][0]
+        self.assertTrue(server["locked"])
+        self.assertEqual(server["env"][0]["value"], "${GITEA_TOKEN}")  # a placeholder is not a secret
+        self.assertEqual(gitea["editable"]["locked_mcp"], ["gitea"])
+        # locked: a new UI entry of a declarative name, renaming, deleting a declarative-only profile
+        for body in (
+            {"original": "gitea", "name": "gitea", "vars": [{"name": "GITEA_TOKEN", "value": "x"}]},
+            {"original": "gitea", "name": "gitea", "vars": [], "mcp": {"gitea": {"url": "https://x"}}},
+            {"original": "gitea", "name": "renamed", "vars": []},
+            {"name": "a", "vars": []},
+        ):
+            with self.assertRaises(env_profiles.ProfileError, msg=body) as ctx:
+                env_profiles.save(body)
+            self.assertEqual(ctx.exception.status, 409)
+        with self.assertRaises(env_profiles.ProfileError) as ctx:
+            env_profiles.delete("a")
+        self.assertIn("remove it there", str(ctx.exception))
+        # an existing shadowed UI entry may stay; UI entries can be added to a declarative profile
+        env_profiles.save({"original": "gitea", "name": "gitea", "vars": [{"name": "GITEA_URL", "value": None}, {"name": "NEW", "value": "2"}]})
+        env_profiles.save({"original": "a", "name": "a", "vars": [{"name": "B", "value": "2"}]})
+        merged = {p["name"]: p for p in env_profiles.payload()["profiles"]}
+        self.assertEqual(sorted(v["name"] for v in merged["a"]["vars"]), ["A", "B"])
+        self.assertEqual(env_profiles.delete("a")["declarative"], True)  # only the UI part goes
+        self.assertIn("a", [p["name"] for p in env_profiles.payload()["profiles"]])
+
+    def test_mcp_editor_validation_and_keep(self) -> None:
+        mcp = {"mcpServers": {"docs": {"type": "http", "url": "https://d/mcp", "headers": {"Authorization": "Bearer abcdefghijklmnopqrstuvwxyz"}}}}
+        saved = env_profiles.save({"name": "m", "vars": [], "mcp": json.dumps(mcp)})
+        self.assertEqual(saved["mcp"][0]["headers"][0]["value"], env_vars.MASK)
+        editable = saved["editable"]["mcp"]["docs"]
+        self.assertEqual(editable["headers"]["Authorization"], env_profiles.KEEP)
+        editable["timeout"] = 30
+        env_profiles.save({"original": "m", "name": "m", "vars": [], "mcp": {"docs": editable}})
+        stored = json.loads(read_text(env_profiles.profiles_file()))["profiles"]["m"]["mcp"]["docs"]
+        self.assertEqual(stored["headers"]["Authorization"], "Bearer abcdefghijklmnopqrstuvwxyz")
+        self.assertEqual(stored["timeout"], 30)
+        self.assertEqual(env_profiles.reveal("m", "Authorization", "docs", "headers")["value"], "Bearer abcdefghijklmnopqrstuvwxyz")
+        for bad in (
+            "{not json",
+            {"bad name": {"command": "x"}},
+            {"x": {"command": "x", "url": "https://x"}},
+            {"x": {"url": "ftp://x"}},
+            {"x": {"command": "x", "typo": 1}},
+            {"x": {"command": "x", "harnesses": ["vim"]}},
+            {"x": {"url": "https://x", "oauth": {"callbackPort": 0}}},
+            {"x": {"url": "https://x", "headers": {"A": env_profiles.KEEP}}},  # nothing stored to keep
+        ):
+            with self.assertRaises(env_profiles.ProfileError, msg=bad):
+                env_profiles.save({"name": "n", "vars": [], "mcp": bad})
+
+    def test_claude_folds_daemon_config(self) -> None:
+        self.gitea()
+        daemon = os.path.join(self.task, "multica-mcp.json")
+        with open(daemon, "w", encoding="utf-8") as handle:
+            json.dump({"mcpServers": {"multica": {"command": "m"}, "gitea": {"command": "old"}}}, handle)
+        out = self.run_cli("claude", {"AGENT_ENV_PROFILE": "gitea"}, ["-p", "--mcp-config", daemon, "--strict-mcp-config", "--output-format", "stream-json"])
+        argv = out["argv"]
+        self.assertTrue(argv[0].startswith("--mcp-config="), argv)
+        self.assertEqual(argv[1:], ["-p", "--strict-mcp-config", "--output-format", "stream-json"])
+        path = argv[0].split("=", 1)[1]
+        self.assertEqual(os.path.dirname(path), os.path.join(self.task, ".agent-env-profile"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        servers = json.loads(read_text(path))["mcpServers"]
+        self.assertEqual(servers["multica"], {"command": "m"})
+        self.assertEqual(servers["gitea"]["args"], ["-host", "https://git.lan"])
+        self.assertEqual(servers["gitea"]["env"], {"GITEA_ACCESS_TOKEN": "s3cr3t"})
+        self.assertEqual(out["env"]["AGENT_ENV_PROFILE_MCP"], "gitea")
+        self.assertEqual(self.kinds(), [("mcp-override", "gitea")])
+
+    def test_codex_toml(self) -> None:
+        self.write("p.json", {
+            "vars": {"DOCS_TOKEN": "t"},
+            "mcp": {
+                "docs": {"url": "https://d/mcp", "headers": {"Authorization": "Bearer ${DOCS_TOKEN}"}, "timeout": 20,
+                         "overrides": {"codex": {"startup_timeout_sec": 40}}},
+                "legacy": {"type": "sse", "url": "https://s/sse"},
+                "claude-only": {"command": "x", "harnesses": ["claude"]},
+            },
+        })
+        home = os.path.join(self.task, "codex-home")
+        os.makedirs(home)
+        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as handle:
+            handle.write('model = "m"\n\n# BEGIN multica-managed mcp_servers\n[mcp_servers.docs]\nurl = "https://old"\n\n'
+                         '[mcp_servers.docs.env]\nA = "b"\n# END multica-managed mcp_servers\n\n[mcp_servers.keep]\ncommand = "k"\n')
+        for _ in range(2):  # idempotent: the second run replaces its own block
+            out = self.run_cli("codex", {"AGENT_ENV_PROFILE": "p", "CODEX_HOME": home})
+        text = read_text(os.path.join(home, "config.toml"))
+        self.assertEqual(text.count("# BEGIN agent-env-profile"), 1)
+        self.assertIn("# END multica-managed mcp_servers", text)
+        import tomllib
+
+        config = tomllib.loads(text)
+        self.assertEqual(sorted(config["mcp_servers"]), ["docs", "keep"])
+        self.assertEqual(config["mcp_servers"]["docs"], {
+            "url": "https://d/mcp", "http_headers": {"Authorization": "Bearer t"}, "tool_timeout_sec": 20, "startup_timeout_sec": 40,
+        })
+        self.assertEqual(out["env"]["AGENT_ENV_PROFILE_MCP_SKIPPED"], "legacy")
+        self.assertIn(("mcp-unsupported", "legacy"), self.kinds())
+        self.assertIn(("mcp-override", "docs"), self.kinds())
+
+    def test_opencode_pi_omp_and_probes(self) -> None:
+        self.write("p.json", {"mcp": {"s": {"command": "srv", "args": ["a"], "env": {"K": "${MISSING_VAR}"}, "timeout": 5}}})
+        out = self.run_cli("opencode", {"AGENT_ENV_PROFILE": "p", "OPENCODE_CONFIG_CONTENT": '{"model":"x","mcp":{"other":{"type":"remote","url":"https://o"}}}'})
+        content = json.loads(out["env"]["OPENCODE_CONFIG_CONTENT"])
+        self.assertEqual(content["model"], "x")
+        self.assertEqual(content["mcp"]["s"], {"type": "local", "command": ["srv", "a"], "enabled": True, "environment": {"K": ""}, "timeout": 5000})
+        self.assertIn("other", content["mcp"])
+        self.assertIn(("mcp-unresolved", "MISSING_VAR"), self.kinds())
+
+        out = self.run_cli("pi", {"AGENT_ENV_PROFILE": "p"}, ["--mode", "rpc", "-e", "/tmp/multica-ext.ts", "--session", "s"])
+        argv = out["argv"]
+        self.assertEqual(argv[:4], ["--mode", "rpc", "-e", "/tmp/multica-ext.ts"])
+        self.assertEqual(argv[4], "-e")
+        extension = read_text(argv[5])
+        self.assertIn("pi.registerMcpServer", extension)
+        self.assertIn('"command": "srv"', extension)
+        self.assertEqual(argv[6:], ["--session", "s"])
+
+        out = self.run_cli("omp", {"AGENT_ENV_PROFILE": "p"})
+        self.assertEqual(out["env"]["AGENT_ENV_PROFILE_MCP_SKIPPED"], "s")
+        # a probe (no task) gets no MCP servers and records nothing
+        before = len(env_profiles.warnings())
+        out = self.run_cli("claude", {"AGENT_ENV_PROFILE": "p"}, ["--version"], task="")
+        self.assertEqual(out["argv"], ["--version"])
+        self.assertEqual(len(env_profiles.warnings()), before)
+
+    def test_translation_table(self) -> None:
+        import agent_profiles as ap
+
+        cfg = ap.clean_server("o", {"url": "https://o", "oauth": {"clientId": "c", "clientSecret": "s", "callbackPort": 8765, "scope": "a b"}})
+        claude, _, ignored = ap.for_harness(cfg, "claude")
+        self.assertEqual(claude["oauth"], {"clientId": "c", "callbackPort": 8765})
+        self.assertEqual(ignored, ["oauth.clientSecret", "oauth.scope"])
+        codex, _, _ = ap.for_harness(cfg, "codex")
+        self.assertEqual(codex["scopes"], ["a", "b"])
+        pi, _, _ = ap.for_harness(cfg, "pi")
+        self.assertEqual(pi["oauth"]["callbackPort"], 8765)
+        disabled = ap.clean_server("d", {"command": "x", "enabled": False})
+        self.assertEqual(ap.for_harness(disabled, "claude"), (None, "", []))
+        self.assertEqual(ap.toml_value({"a b": ["x\n", 1, True]}), '{ "a b" = ["x\\n", 1, true] }')
+
+
 class HttpApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

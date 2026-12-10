@@ -111,8 +111,24 @@ if [ -s "$profiles" ]; then
   if n=$(jq -r '.profiles | keys | join(", ")' "$profiles" 2>/dev/null); then ok "profiles: ${n:-none}"
   else bad "$profiles is not valid JSON: tasks run without profiles"; fi
 fi
+pdecl=${AGENT_PROFILES_DIR:-/etc/multica-agent-runtime/profiles}
+if [ -d "$pdecl" ]; then
+  # the same loader as agent-env-profile: names, MCP servers and broken files
+  python3 - "$pdecl" <<'PY' | sed 's/^/  /'
+import sys
+sys.path.insert(0, "/usr/local/lib/multica-agent-runtime")
+import agent_profiles as ap
+profiles, errors = ap.load_declarative(sys.argv[1])
+names = [f"{n} ({len(p['vars'])} vars, {len(p['mcp'])} MCP)" for n, p in sorted(profiles.items())]
+print(f"[ok]   declarative profiles in {sys.argv[1]}: {', '.join(names) or 'none'}")
+for e in errors:
+    print(f"[--]   {e['file']}: {e['error']}")
+PY
+else
+  no "no declarative profiles ($pdecl not mounted; optional: ConfigMap / Secret)"
+fi
 if [ -s "$pevents" ]; then
-  ok "recorded warnings: $(grep -c '"kind":"missing"' "$pevents") unknown profile, $(grep -c '"kind":"override"' "$pevents") override (see the web UI's Profiles view)"
+  ok "recorded warnings: $(grep -c '"kind":"missing"' "$pevents") unknown profile, $(grep -c '"kind":"override"' "$pevents") override, $(grep -c '"kind":"mcp-' "$pevents") MCP (see the web UI's Profiles view)"
 fi
 
 section "GPU"

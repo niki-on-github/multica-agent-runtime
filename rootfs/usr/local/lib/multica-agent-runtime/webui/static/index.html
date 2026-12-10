@@ -445,19 +445,20 @@
           <div class="card-head"><h3>Running tasks with a profile</h3><span class="muted">from each task's environment</span></div>
           <div class="table-wrap">
             <table class="compact">
-              <thead><tr><th>Task</th><th>AGENT_ENV_PROFILE</th><th>Applied</th><th>Status</th></tr></thead>
+              <thead><tr><th>Task</th><th>AGENT_ENV_PROFILE</th><th>Applied</th><th>MCP servers</th><th>Status</th></tr></thead>
               <tbody id="profTaskRows"></tbody>
             </table>
           </div>
         </section>
 
         <section class="panel prof-panel" id="profEditor" hidden>
-          <div class="card-head"><h3 id="profEditorTitle">New profile</h3><span class="muted">variables are set for every task with <code>AGENT_ENV_PROFILE=&lt;name&gt;</code></span></div>
+          <div class="card-head"><h3 id="profEditorTitle">New profile</h3><span class="muted">variables and MCP servers for every task with <code>AGENT_ENV_PROFILE=&lt;name&gt;</code></span></div>
           <form class="settings prof-form" id="profForm" autocomplete="off">
             <div class="settings-row">
               <label class="field">Name <input name="name" required maxlength="64" pattern="[A-Za-z0-9_.\-]+" spellcheck="false" placeholder="e.g. gpu-team" /></label>
               <label class="field grow">Description <input name="description" maxlength="500" placeholder="optional" /></label>
             </div>
+            <div class="banner info prof-locked" id="profLocked" hidden></div>
             <table class="compact prof-vars">
               <thead><tr><th>Variable</th><th>Value</th><th><span class="sr">Remove</span></th></tr></thead>
               <tbody id="profVarRows"></tbody>
@@ -469,6 +470,15 @@
             <div class="prof-import" id="profImport" hidden>
               <textarea id="profImportText" rows="5" spellcheck="false" placeholder="KEY=value&#10;OTHER_KEY=&quot;quoted value&quot;&#10;# comments and export prefixes are ignored"></textarea>
               <button class="btn small" type="button" id="profImportApply">Add these</button>
+            </div>
+            <div class="prof-mcp">
+              <div class="prof-mcp-head">
+                <strong>MCP servers</strong>
+                <span class="muted small">One definition for every harness (Claude, Codex, OpenCode, Pi), as JSON: the <code>mcpServers</code> format of Claude Code. <code>${VAR}</code> takes a profile variable (keep secrets there); <code>&lt;unchanged&gt;</code> keeps a stored secret.</span>
+                <button class="btn small ghost" type="button" id="profMcpExample">Insert example</button>
+              </div>
+              <textarea id="profMcpText" rows="8" spellcheck="false" placeholder='{ "gitea": { "command": "gitea-mcp", "args": ["-t", "stdio"], "env": { "GITEA_ACCESS_TOKEN": "${GITEA_TOKEN}" } } }'></textarea>
+              <span class="muted small">Fields: <code>type</code> (stdio, http, sse), <code>command</code>, <code>args</code>, <code>env</code>, <code>cwd</code>, <code>url</code>, <code>headers</code>, <code>oauth</code> {clientId, clientSecret, callbackPort, scope}, <code>timeout</code> (s), <code>description</code>, <code>enabled</code>, <code>harnesses</code> (limit to some CLIs), <code>overrides</code> {"codex": {…}} (raw harness fields).</span>
             </div>
             <div class="settings-actions">
               <button class="btn small" type="submit">Save profile</button>
@@ -488,6 +498,7 @@
           <footer class="panel-foot">
             <span id="profNote">Set <code>AGENT_ENV_PROFILE=&lt;name&gt;</code> (comma separated for several) in an agent's custom env in Multica. The profile wins over variables the task already has.</span>
             <span class="muted" id="profFile"></span>
+            <span class="muted" id="profDecl"></span>
           </footer>
         </section>
       </main>

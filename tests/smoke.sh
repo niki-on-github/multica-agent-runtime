@@ -136,6 +136,14 @@ out=$(env AGENT_ENV_PROFILES_FILE="$pdir/p.json" AGENT_ENV_PROFILE_EVENTS="$pdir
   /usr/local/lib/multica-agent-runtime/profile-bin/claude SMOKE_VAR 2>/dev/null)
 [ "$out" = from-profile ] || fail "env profile not applied: $out"
 grep -q '"kind":"override"' "$pdir/e.jsonl" || fail "override not recorded"
+# declarative profile (ConfigMap / Secret dir) with an MCP server: claude gets a --mcp-config file
+mkdir -p "$pdir/decl" "$pdir/task/workdir"
+echo '{"vars":{"SMOKE_TOKEN":"t"},"mcp":{"smoke":{"command":"true","env":{"T":"${SMOKE_TOKEN}"}}}}' > "$pdir/decl/smoke2.json"
+out=$(cd "$pdir/task/workdir" && env AGENT_ENV_PROFILES_FILE="$pdir/p.json" AGENT_ENV_PROFILE_EVENTS="$pdir/e.jsonl" \
+  AGENT_PROFILES_DIR="$pdir/decl" AGENT_ENV_PROFILE=smoke2 ENV_PROFILE_NEXT_CLAUDE=/usr/bin/echo MULTICA_TASK_ID=t \
+  /usr/local/lib/multica-agent-runtime/profile-bin/claude -p 2>/dev/null)
+[ "$out" = "--mcp-config=$pdir/task/.agent-env-profile/claude-mcp.json -p" ] || fail "profile MCP not passed to claude: $out"
+[ "$(jq -r .mcpServers.smoke.env.T "$pdir/task/.agent-env-profile/claude-mcp.json")" = t ] || fail "MCP placeholder not filled in"
 rm -rf "$pdir"
 
 step "doctor"

@@ -129,7 +129,7 @@ UI). Six views:
   masked; **Reveal** / **Copy** fetch one value with a separate, CSRF-guarded and logged request.
   `WEBUI_AUTH*` is never shown. `WEBUI_ENV=masked` (or read-only mode) disables revealing,
   `WEBUI_ENV=0` the whole view.
-- **Profiles**: [env profiles](#env-profiles), sets of variables a task gets with
+- **Profiles**: [env profiles](#env-profiles), sets of variables and MCP servers a task gets with
   `AGENT_ENV_PROFILE=<name>`: create, edit, delete, and the warnings for unknown profiles and overridden
   variables.
 - **Terminal**: browser terminals (xterm.js over a WebSocket to a PTY), several at once as tabs: a
@@ -375,7 +375,8 @@ as cold. The settings are not named `MULTICA_*` because Multica drops such keys 
 
 ## Env profiles
 
-Named sets of environment variables, managed in the web UI's **Profiles** view and applied to a task
+Named sets of environment variables and [MCP servers](#mcp-servers-in-a-profile), managed in the web
+UI's **Profiles** view or [declared in files](#declarative-profiles-configmap--secret) and applied to a task
 when its environment names them: set `AGENT_ENV_PROFILE=<name>` in an agent's custom env in Multica
 (several: `a,b`, applied in this order). The name is not `MULTICA_ENV_PROFILE` because Multica drops
 `MULTICA_*` keys from an agent's custom env. A pod-wide `AGENT_ENV_PROFILE` works too.
@@ -401,6 +402,87 @@ when its environment names them: set `AGENT_ENV_PROFILE=<name>` in an agent's cu
   `LD_PRELOAD`, `LD_AUDIT`, `WEBUI_AUTH*` and the shim chain's own variables. Values are masked in
   the page like in the Environment view; editing a profile keeps a secret unless a new value is typed.
 - Always on (no switch). Read-only mode (`WEBUI_READ_ONLY`) shows the profiles but does not change them.
+
+### MCP servers in a profile
+
+A profile can also carry MCP servers. A task that selects the profile gets them for that task only,
+in whichever CLI runs it. Each server is defined once, in the `mcpServers` format of Claude Code, and
+`agent-env-profile` translates it per harness:
+
+```json
+{
+  "gitea": { "command": "gitea-mcp", "args": ["-t", "stdio"], "env": { "GITEA_ACCESS_TOKEN": "${GITEA_TOKEN}" } },
+  "docs":  { "type": "http", "url": "https://docs.lan/mcp", "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | `stdio`, `http` (streamable HTTP) or `sse`; optional (`command` → stdio, `url` → http) |
+| `command`, `args`, `env`, `cwd` | stdio servers |
+| `url`, `headers` | http / sse servers |
+| `oauth` | `{clientId, clientSecret, callbackPort, scope}`, for servers with OAuth |
+| `timeout` | per-request timeout in seconds |
+| `description`, `enabled` | `enabled: false` keeps the entry but gives it to no CLI |
+| `harnesses` | only these CLIs get the server, e.g. `["claude", "codex"]` (no warning for the others) |
+| `overrides` | raw fields per harness merged into its translated entry, e.g. `{"codex": {"startup_timeout_sec": 30}}`; `null` removes a field |
+
+`${VAR}` and `${VAR:-default}` in any string are filled in when the task starts, from the task's
+environment after the profile's variables are applied. Keep secrets in profile variables (or a
+Secret, below) and reference them. A placeholder without a value becomes empty and is a warning.
+
+| CLI | How the servers get in | Not supported |
+|---|---|---|
+| Claude Code | one `--mcp-config` file, with the daemon's own `--mcp-config` sources (Multica-managed servers) folded in | `cwd`, `timeout`, `oauth.clientSecret` / `scope` |
+| Codex | `[mcp_servers.*]` tables in the task's own `$CODEX_HOME/config.toml`, in an `agent-env-profile` block | `sse`; `oauth` except `scope` |
+| OpenCode | merged into `OPENCODE_CONFIG_CONTENT` (`local` / `remote` entries) | `cwd`, `oauth.callbackPort` |
+| Pi | a generated extension (`-e`) that calls `pi.registerMcpServer()` | `sse` |
+| Oh My Pi | – (a warning) | everything |
+
+- **The profile wins** over a server of the same name from Multica or the CLI's user config (a
+  warning). Exceptions: on Pi a server in `~/.pi/agent/mcp.json` wins over registered ones, and
+  without `--strict-mcp-config` Claude decides itself between its user config and `--mcp-config`.
+- Only tasks get them (not the daemon's version/model probes). Fields a CLI has no equivalent for are
+  left out and noted in the task log; a server a CLI cannot take is a warning (`mcp-unsupported`).
+- Files with the resolved values are written 0600 into `<task root>/.agent-env-profile/` (Claude's
+  config, Pi's extension), which the task sandbox already binds; Codex's go into the task's
+  `CODEX_HOME`. They go away with the task's workspace.
+- OAuth: tasks run headless and cannot sign in. Sign in once per harness in the web shell (e.g.
+  `claude` → `/mcp`, `codex mcp login <name>`, `pi mcp login <name>`; for a `localhost` callback see
+  [Web shell](#web-shell)), with the same server name and URL as in the profile. Prefer a token in a
+  header (`Authorization: Bearer ${TOKEN}`) for unattended agents.
+- OpenCode 2 gets Multica's own servers over ACP; whether it also reads `OPENCODE_CONFIG_CONTENT`
+  for MCP depends on the OpenCode version.
+- In the web UI the servers are edited as JSON. Secret header and env values are shown as
+  `<unchanged>`: leave that to keep the stored value.
+
+### Declarative profiles (ConfigMap / Secret)
+
+Profiles can also come from files: every `*.json` in `$AGENT_PROFILES_DIR` (default
+`/etc/multica-agent-runtime/profiles`), read at every task start, so a changed ConfigMap applies from
+the next task on (after the kubelet's sync, about a minute; not with `subPath` mounts). A file holds
+one profile, named after the file up to its first dot, or several under `"profiles"`:
+
+```jsonc
+// gitea.json (ConfigMap)                         // gitea.secret.json (Secret)
+{ "description": "Gitea tools",                   { "vars": { "GITEA_TOKEN": "…" } }
+  "vars": { "GITEA_HOST": "https://git.lan" },
+  "mcp": { "gitea": { "command": "gitea-mcp",
+           "env": { "GITEA_ACCESS_TOKEN": "${GITEA_TOKEN}" } } } }
+```
+
+Files are read in name order and merged entry by entry, so a ConfigMap and a Secret can share a
+profile (one projected volume, see [Kubernetes](docs/kubernetes.md#declarative-env-profiles)).
+
+- **Declarative entries win** over web UI entries of the same name. The web UI shows them locked (🔒,
+  with the file), with a hint to change or remove them in the ConfigMap / Secret. A web UI entry
+  they replace is marked "overrides UI entry" and can be removed in the editor.
+- The web UI can add its own variables and servers to a declarative profile, but cannot rename or
+  delete it, or add an entry whose name the files define.
+- A broken file or entry is skipped and listed as a warning in the web UI and in `runtime-doctor`;
+  the rest still loads.
+- Mount the directory into the `app` container (the shim reads it) and the `webui` container (it
+  shows it), read-only.
 
 ## Docker-in-Docker
 
@@ -539,6 +621,7 @@ Nothing is baked in; the standard variables are read natively:
 | `WEBUI_CLAUDE_LIMITS`, `WEBUI_CLAUDE_LIMITS_CACHE_SECONDS`, `WEBUI_CLAUDE_LIMITS_URL` | `1`, `300`, `https://api.anthropic.com/api/oauth/usage` | web UI Claude plan limits (5-hour / weekly %): on/off, how long one login's answer is reused, usage endpoint |
 | `WEBUI_OPENCODE_GO_USAGE`, `WEBUI_OPENCODE_GO_CACHE_SECONDS`, `WEBUI_OPENCODE_GO_URL` | `1`, `300`, `https://opencode.ai/zen/go/v1/usage` | web UI OpenCode Go card: on/off, how long one key's answer is reused, usage endpoint |
 | `AGENT_ENV_PROFILE` | – | agent custom env: the [env profiles](#env-profiles) a task gets (comma separated) |
+| `AGENT_PROFILES_DIR` | `/etc/multica-agent-runtime/profiles` | [declarative env profiles](#declarative-profiles-configmap--secret) (ConfigMap / Secret mount) |
 | `AGENT_ENV_PROFILES_FILE`, `AGENT_ENV_PROFILE_EVENTS` | `$WEBUI_STATE_DIR/env-profiles.json`, `$WEBUI_STATE_DIR/env-profile-events.jsonl` | profiles, warning log (set by the entrypoint) |
 | `WEBUI_ENV` | `1` | web UI environment view: `1` masked listing + reveal, `masked` listing only, `0` off |
 | `WEBUI_SHELL`, `WEBUI_SHELL_MAX`, `WEBUI_ALLOWED_ORIGINS` | `1`, `8`, – | web UI terminal: on/off, concurrent sessions, extra allowed `Origin`s (comma separated) behind a proxy that rewrites `Host` |
