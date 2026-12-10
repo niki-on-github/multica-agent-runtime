@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Env profiles: sets of variables managed in the web UI (Profiles view) and applied to a task when its
+# Env profiles: sets of variables and MCP servers, managed in the web UI (Profiles view) or declared in
+# $AGENT_PROFILES_DIR (ConfigMap / Secret), and applied to a task when its
 # environment names them in AGENT_ENV_PROFILE (an agent's custom env in Multica; not MULTICA_*, Multica
 # drops such keys). Always on: every CLI's MULTICA_<CLI>_PATH is wrapped with the profile-bin shim,
 # which execs what MULTICA_<CLI>_PATH was before (the cold-resume guard, the sandbox shim, a custom
@@ -21,5 +22,8 @@ setup_env_profiles() {
     export "ENV_PROFILE_NEXT_${cli^^}=$next" "$var=$PROFILE_SHIMS/$cli"
     wrapped+=("$cli")
   done
-  log "env profiles: ${wrapped[*]:-no CLI} (AGENT_ENV_PROFILE=<name> in an agent's custom env; profiles in $AGENT_ENV_PROFILES_FILE)"
+  agent_env AGENT_PROFILES_DIR "${AGENT_PROFILES_DIR:-/etc/multica-agent-runtime/profiles}"
+  local declared=0
+  [ -d "$AGENT_PROFILES_DIR" ] && declared=$(find "$AGENT_PROFILES_DIR" -maxdepth 1 -name '*.json' ! -name '.*' | wc -l)
+  log "env profiles: ${wrapped[*]:-no CLI} (AGENT_ENV_PROFILE=<name> in an agent's custom env; profiles in $AGENT_ENV_PROFILES_FILE and $declared declarative file(s) in $AGENT_PROFILES_DIR)"
 }

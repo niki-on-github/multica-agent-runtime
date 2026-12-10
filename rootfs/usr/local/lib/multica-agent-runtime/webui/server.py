@@ -15,10 +15,11 @@ Serves one page (static/) and a small JSON API:
     GET  /api/env/sources         environments that can be shown (webui, daemon, agent tasks)
     GET  /api/env?source=..       variables of one source, secrets masked
     POST /api/env/reveal          {"source":..., "name":...}: one unmasked value
-    GET  /api/env-profiles        env profiles (values masked), warnings, running tasks with a profile
-    POST /api/env-profiles/save   {"original":..., "name":..., "description":..., "vars":[{"name","value"|null}]}
-    POST /api/env-profiles/delete {"name":...}
-    POST /api/env-profiles/reveal {"profile":..., "name":...}: one unmasked value
+    GET  /api/env-profiles        env profiles (web UI + declarative, values masked), warnings, running tasks
+    POST /api/env-profiles/save   {"original":..., "name":..., "description":..., "vars":[{"name","value"|null}],
+                                   "mcp": {name: server} | JSON text}: the web UI's own entries
+    POST /api/env-profiles/delete {"name":...}: the web UI's own entries (declarative ones stay)
+    POST /api/env-profiles/reveal {"profile":..., "name":..., ["server":..., "field": "env"|"headers"]}
     POST /api/env-profiles/ack    mark the current warnings as seen
     GET  /api/terminal            WebSocket: browser terminal (?mode=shell|tmux&dir=..&task=..)
     GET  /api/health              liveness plus effective configuration
@@ -379,13 +380,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if path == "/api/env-profiles/save":
                     result = env_profiles.save(body)
-                    self.log_message("env profile %s saved (%d variables)", result["name"], len(result["vars"]))
+                    self.log_message(
+                        "env profile %s saved (%d variables, %d MCP servers)", result["name"], len(result["vars"]), len(result["mcp"])
+                    )
                 elif path == "/api/env-profiles/delete":
                     result = env_profiles.delete(body.get("name"))
                     self.log_message("env profile %s deleted", result["deleted"])
                 elif path == "/api/env-profiles/reveal":
-                    result = env_profiles.reveal(body.get("profile"), body.get("name"))
-                    self.log_message("revealed %s of env profile %s", result["name"], result["profile"])
+                    result = env_profiles.reveal(body.get("profile"), body.get("name"), body.get("server"), body.get("field"))
+                    what = f"{result['name']} of MCP server {result['server']}" if result.get("server") else result["name"]
+                    self.log_message("revealed %s of env profile %s", what, result["profile"])
                 else:
                     result = env_profiles.acknowledge()
             except env_profiles.ProfileError as exc:
