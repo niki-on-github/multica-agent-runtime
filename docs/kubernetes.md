@@ -253,3 +253,43 @@ any broken file.
 
 Replace the `app` security context with `privileged: true`, `runAsUser: 0`, drop `hostUsers: false`,
 `procMount` and the `squat.ai/tun` resource, and set `DIND_MODE=rootful`.
+
+## Kata Containers (pod in a microVM)
+
+Untested here: notes for a spike. With a Kata `RuntimeClass` the whole pod runs in its own lightweight
+VM (Cloud Hypervisor or QEMU). The settings this image needs (unconfined seccomp/AppArmor, unmasked
+`/proc`, `SYS_ADMIN`, or `privileged` for rootful Docker) then apply to the guest kernel, not the node's.
+The task sandbox (`AGENT_SANDBOX`) stays: all tasks of the pod share one VM, and bubblewrap still keeps
+them apart inside it. No change to the image is needed.
+
+Cluster setup (k3s): install [kata-deploy](https://github.com/kata-containers/kata-containers/tree/main/tools/packaging/kata-deploy)
+with the k3s option (it writes the runtimes into k3s's `config.toml.tmpl` and creates the
+`RuntimeClass`es). Use `kata-clh` or `kata-qemu`; `kata-fc` (Firecracker) needs the devmapper
+snapshotter and has no virtio-fs. The nodes need `/dev/kvm`: bare metal, or nested virtualization
+enabled when the nodes are VMs. The containerd runtime entry must have
+`privileged_without_host_devices = true`, otherwise a privileged pod gets the node's devices.
+
+Changes to the [rootless example](#example-rootless):
+
+| Now (runc) | Under Kata |
+|---|---|
+| — | `runtimeClassName: kata-clh` |
+| `hostUsers: false` | Remove it. Kata and pod user namespaces do not combine reliably, and the VM is the boundary now. |
+| `SYS_ADMIN`, `procMount: Unmasked`, `Unconfined` seccomp/AppArmor | Only apply inside the guest, so they are harmless there. Simpler: `privileged: true` (with `privileged_without_host_devices = true`, see above): privileged inside its own VM only, no host devices passed in. |
+| `squat.ai/tun` from generic-device-plugin | Probably not needed: the guest kernel has its own tun. Passing a host char device into Kata is unreliable: test it. |
+| `DIND_MODE: rootless` | Can become `rootful` (the [rootful variant](#rootful-variant)): dockerd as root of the guest is simpler and faster, and no longer root on the node. |
+| `AGENT_SANDBOX: required` | Should work, the Kata guest kernel has user namespaces. Check with `runtime-doctor` and `tests/sandbox.sh` in the pod. |
+| NetworkPolicy (e.g. Cilium) | Stays in force: Kata connects the VM's tap device to the pod veth, and the CNI enforces policy on the host side of that veth. |
+| Memory | VM size = Kata's `default_memory` + the containers' limits: a 12Gi limit is about 14Gi. The guest does not give freed memory back by default: enable `reclaim_guest_freed_memory` in the Kata config. On ZFS nodes watch the ARC, which competes for the same RAM. |
+| ResourceQuota | The `RuntimeClass` `overhead.podFixed` counts against the namespace quota: raise it. |
+
+Still open (test these first):
+
+- **Docker data on `/data`.** Kata passes PVCs into the guest over virtio-fs, and overlay2 cannot use
+  virtio-fs as its upper dir: dockerd falls back to `vfs` (slow, full copies per layer).
+  `runtime-doctor` prints the storage driver. Ways out: a guest-local `emptyDir` for Docker's data
+  (loses the image cache on restart), or a block volume (`volumeMode: Block`, which the entrypoint
+  cannot format and mount yet).
+- **GPU.** `runtimeClassName: nvidia` and Kata do not mix; GPUs in Kata need VFIO passthrough (one whole
+  GPU per pod, no sharing). Keep the `cuda` runner on runc and move only the `cpu` runner.
+- **Web UI stats.** The "host" figures (`/proc/stat`, `/proc/meminfo`) show the VM, not the node.

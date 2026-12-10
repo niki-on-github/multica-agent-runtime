@@ -644,7 +644,7 @@ Values equal to `CHANGEME` count as unset.
 ## Kubernetes
 
 See [docs/kubernetes.md](docs/kubernetes.md): pod security settings per Docker mode, volumes, an
-example Deployment with the daemon and the web shell.
+example Deployment with the daemon and the web shell, and notes for running the pod in a Kata microVM.
 
 ## Development
 
