@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.15.0@sha256:f22738e9cd6e813253e019a64897292acdbecd7702f144406c1541fdfb2eb7d3 AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.15.1@sha256:5d1c662f72aa31ebd8df60149c022cb1c271ee406a64d838d7cb8df3b9e32411 AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
 FROM docker.io/library/node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node
@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.5.1
 ARG PI_VERSION=1.10.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.6.0
-ARG OMP_SHA256=7e2a5ce837f9924b7f7f3fbd5f74577fdccf08f97e42876d4481472e27c26d7c
+ARG OMP_VERSION=v19.6.1
+ARG OMP_SHA256=ce184ced5af38482d20be7ae5dabe8080ef175e30c1befe7cd6667887bd255a3
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
