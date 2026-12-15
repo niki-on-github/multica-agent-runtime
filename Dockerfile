@@ -63,7 +63,7 @@ RUN . /etc/os-release; \
 
 # --- NVIDIA container toolkit (cuda only): GPU access for nested containers ------------------------
 # renovate: datasource=github-releases depName=NVIDIA/nvidia-container-toolkit extractVersion=^v(?<version>.+)$
-ARG NVIDIA_CTK_VERSION=1.20.2
+ARG NVIDIA_CTK_VERSION=1.20.3
 RUN if [ "$VARIANT" != cuda ]; then exit 0; fi; \
   curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
     | gpg --dearmor -o /etc/apt/keyrings/nvidia-container-toolkit.gpg; \
@@ -183,7 +183,7 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CLAUDE_CODE_VERSION=2.1.347
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.177.4
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
