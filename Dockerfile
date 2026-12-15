@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.15.1@sha256:5d1c662f72aa31ebd8df60149c022cb1c271ee406a64d838d7cb8df3b9e32411 AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.16.0@sha256:ff5e5a2076cf4713b5f926762167788fac2a7c449a55042fb36f919f0368ffc6 AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
 FROM docker.io/library/node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node
