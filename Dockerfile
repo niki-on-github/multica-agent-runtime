@@ -183,7 +183,7 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.350
+ARG CLAUDE_CODE_VERSION=2.1.351
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.178.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
