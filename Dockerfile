@@ -156,7 +156,7 @@ WORKDIR /
 # @playwright/test brings the `playwright` CLI; @playwright/mcp pins its own playwright-core.
 # Browsers dir owned by the agent, so `playwright install <browser>` works at runtime.
 # renovate: datasource=npm depName=@playwright/test
-ARG PLAYWRIGHT_VERSION=1.66.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 # renovate: datasource=npm depName=@playwright/mcp
 ARG PLAYWRIGHT_MCP_VERSION=0.0.88
 # renovate: datasource=npm depName=chrome-devtools-mcp
@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.6.3
 ARG PI_VERSION=1.10.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.8.0
-ARG OMP_SHA256=202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41
+ARG OMP_VERSION=v19.8.1
+ARG OMP_SHA256=b6e99a87cb1f772f01a340c24b2e67d778a10928d3ba28191b42ed1a1130ab00
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
