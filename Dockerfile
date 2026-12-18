@@ -14,8 +14,8 @@ ARG VARIANT=cpu
 FROM ghcr.io/multica-ai/multica-backend:v0.16.1@sha256:97de62659632bbf05b6a97d5ae150e02a5ffa8a5abd70c3fd5bf4fb66a11794c AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
-FROM docker.io/library/node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node
-FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
+FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base-cpu
 # keep both on the same Ubuntu release (the Docker apt repo follows the base's codename)
@@ -158,9 +158,9 @@ WORKDIR /
 # renovate: datasource=npm depName=@playwright/test
 ARG PLAYWRIGHT_VERSION=1.66.0
 # renovate: datasource=npm depName=@playwright/mcp
-ARG PLAYWRIGHT_MCP_VERSION=0.0.87
+ARG PLAYWRIGHT_MCP_VERSION=0.0.88
 # renovate: datasource=npm depName=chrome-devtools-mcp
-ARG CHROME_DEVTOOLS_MCP_VERSION=1.16.0
+ARG CHROME_DEVTOOLS_MCP_VERSION=1.17.0
 # renovate: datasource=npm depName=pnpm
 ARG PNPM_VERSION=12.29.0
 # terminal of the management web UI (served from node_modules, no build step)
@@ -183,19 +183,19 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.351
+ARG CLAUDE_CODE_VERSION=2.1.352
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.178.0
+ARG CODEX_VERSION=0.179.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
 # `opencode2`. Multica v0.12+ selects its v2/ACP backend from the CLI's major version.
 # renovate: datasource=npm depName=@opencode/cli
-ARG OPENCODE_VERSION=2.6.0
+ARG OPENCODE_VERSION=2.6.3
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
 ARG PI_VERSION=1.10.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.7.1
-ARG OMP_SHA256=1089af270361ddbd299e1a0720dc5c428cf237529cc991af968eb3c83f930f1d
+ARG OMP_VERSION=v19.8.0
+ARG OMP_SHA256=202ea9bf9120e897755d125a5082f43dc6a6843af80dc6f82bbaff201611ab41
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
