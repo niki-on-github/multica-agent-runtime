@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.17.0@sha256:a48bf09544fbe67a1fbd9e7a7e1b378c30e8b493dab3502a2ceef894343eecb0 AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.17.1@sha256:7f24371bad1c2f761c293a8df0c8e61212e311583d5361a0bd1bae4a8ff96bff AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
 FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node
@@ -183,7 +183,7 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.353
+ARG CLAUDE_CODE_VERSION=2.1.354
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.179.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.6.6
 ARG PI_VERSION=1.10.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.8.6
-ARG OMP_SHA256=db61442cb892ff15771242432255121a56adc16f8204dbe0f4fd8dc042e36d14
+ARG OMP_VERSION=v19.8.7
+ARG OMP_SHA256=b3b80e8b7a4fea4224c5864d4d5742d175998b27aa544a38a8be996fd1c5ae2d
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
