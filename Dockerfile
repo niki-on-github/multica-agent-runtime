@@ -191,11 +191,11 @@ ARG CODEX_VERSION=0.179.0
 # renovate: datasource=npm depName=@opencode/cli
 ARG OPENCODE_VERSION=2.6.6
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
-ARG PI_VERSION=1.10.0
+ARG PI_VERSION=1.11.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.8.7
-ARG OMP_SHA256=b3b80e8b7a4fea4224c5864d4d5742d175998b27aa544a38a8be996fd1c5ae2d
+ARG OMP_VERSION=v19.8.9
+ARG OMP_SHA256=9e7bc1217986edbf40c013fa89b41bced3b8befd427bace736d0aa74415108e9
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
