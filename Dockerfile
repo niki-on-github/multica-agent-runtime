@@ -183,7 +183,7 @@ RUN npm install --global --prefix /usr/local --no-fund --no-audit \
 
 # --- Agent CLIs (change almost daily, so near the end) ---------------------------------------------
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.180.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.6.7
 ARG PI_VERSION=1.11.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.8.12
-ARG OMP_SHA256=061ec1c776ecea3e24ee8b790aee7ee4e1f5280d9a0bacb73bf34ba3e3bb6892
+ARG OMP_VERSION=v19.8.14
+ARG OMP_SHA256=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
