@@ -194,8 +194,8 @@ ARG OPENCODE_VERSION=2.6.7
 ARG PI_VERSION=1.12.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
 # renovate-digest: depName=can1357/oh-my-pi
-ARG OMP_VERSION=v19.8.14
-ARG OMP_SHA256=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a
+ARG OMP_VERSION=v19.8.15
+ARG OMP_SHA256=22128f20eaf1b28b6970877548485120ce33061d40ef842622f4d532785d0b4e
 # AGENTS: which CLIs to install (the Multica daemon registers one runtime per CLI it finds)
 ARG AGENTS="claude codex opencode pi omp"
 RUN pkgs=(); \
