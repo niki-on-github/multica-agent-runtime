@@ -11,7 +11,7 @@
 ARG VARIANT=cpu
 
 # Multica CLI/daemon: static Go binary of the backend image; its tag is the image version.
-FROM ghcr.io/multica-ai/multica-backend:v0.18.0@sha256:0470d561d9d6c94ba04a6449296cc1fd21b699bd0499bcae46d8df4378ef19f8 AS multica
+FROM ghcr.io/multica-ai/multica-backend:v0.19.0@sha256:dc815ed4b2ca3054bc47adc238c00fc03674e55781449db6a9aaff61ab6d3bca AS multica
 # Nix: the official image ships a complete single-user store in /nix.
 FROM docker.io/nixos/nix:2.36.1@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90 AS nix
 FROM docker.io/library/node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node
@@ -189,7 +189,7 @@ ARG CODEX_VERSION=0.180.0
 # OpenCode 2: the @opencode/cli package installs both `opencode` (the command Multica detects) and
 # `opencode2`. Multica v0.12+ selects its v2/ACP backend from the CLI's major version.
 # renovate: datasource=npm depName=@opencode/cli
-ARG OPENCODE_VERSION=2.6.7
+ARG OPENCODE_VERSION=2.7.0
 # renovate: datasource=npm depName=@earendil-works/pi-coding-agent
 ARG PI_VERSION=1.12.0
 # Oh My Pi: the npm package needs Bun, so the standalone release binary instead (~280 MB)
